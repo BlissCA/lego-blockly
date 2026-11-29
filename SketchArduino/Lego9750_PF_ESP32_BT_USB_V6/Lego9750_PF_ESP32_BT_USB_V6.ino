@@ -31,10 +31,12 @@ char boardId[7] = "";   // board ID, see initBoardId()
 bool standby = false;
 uint8_t blocklyHsIdx = 0;   // a new handshake while in Blockly mode (page reloaded, port reopened without reset)
 
-// TC Logo streams its output bytes continuously (about one per ms): in legacy mode the outputs follow the bytes only
-// once 8 came within 100 ms, and again after 1 s without any byte. A lone byte is ignored: after a reset (button,
-// ESP32 EN) the LEGO Blockly app, which does not know yet, keeps sending its keep-alive (0x02 every 1.9 s), and
-// 0x02 = "output 1 on" for TC Logo.
+// Legacy bytes that may come from the LEGO Blockly app instead of a legacy program: after a reset (button, ESP32 EN)
+// the app, which does not know yet, may still send its keep-alive (0x02 every 1.9 s, "output 1 on" for TC Logo),
+// its disconnect (0x70) or output commands (0x9n / 0xAn / 0xBn + value). Outside a stream such bytes are ignored:
+// 0x02 and any byte with bit 6 or 7 set (the outputs are bits 0-5). Other single bytes are applied at once
+// (LEGO Lines and other programs that send a byte only when the outputs change). In a stream (8 bytes within
+// 100 ms, TC Logo: about one per ms; ends after 1 s without a byte) every byte is applied.
 const uint8_t  TCLOGO_ARM_BYTES = 8;
 const uint32_t TCLOGO_ARM_US    = 100000;    // 8 bytes within 100 ms
 const uint32_t TCLOGO_IDLE_US   = 1000000;   // 1 s without a byte: a stream is needed again
@@ -43,7 +45,7 @@ uint32_t tclogoFirstUs = 0;
 uint32_t tclogoLastUs  = 0;
 bool     tclogoArmed   = false;
 
-bool tclogoArm(uint32_t now) {
+bool tclogoArm(uint8_t b, uint32_t now) {
   if (tclogoArmed && (uint32_t)(now - tclogoLastUs) > TCLOGO_IDLE_US) tclogoArmed = false;
   tclogoLastUs = now;
   if (tclogoArmed) return true;
@@ -56,7 +58,7 @@ bool tclogoArm(uint32_t now) {
     tclogoCount = 0;
     return true;
   }
-  return false;
+  return b != 0x02 && (b & 0xC0) == 0;   // a single byte that the app never sends alone
 }
 
 
@@ -596,7 +598,7 @@ uint32_t hsHeldUs = 0;
 
 // A legacy byte: applied only within a TC Logo stream (see tclogoArm)
 void legacyByte(uint8_t b, uint32_t now, bool &forceUpdate) {
-  if (tclogoArm(now)) legacyApplyByte(b, now, forceUpdate);
+  if (tclogoArm(b, now)) legacyApplyByte(b, now, forceUpdate);
 }
 
 void loopLegacy(Stream &port) {
