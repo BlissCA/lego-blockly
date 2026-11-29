@@ -9,8 +9,8 @@ This softwares uses [Blockly](https://developers.google.com/blockly) as a progra
 This is a web application that will work only in chromium based browsers like Chrome / Edge (Latest version) and is installable outside the broswer if you click the small icon on the right of the address bar.\
 ![PWA App](https://bricksafe.com/files/Bliss2025/lego-blockly/Lego-Blockly-PWA.png)
 
-**For Chrome to retain Bluetooth connection information between sessions, set the following flag to "ENABLED".**
-**In Chrome address bar, Navigate to:  chrome://flags/#enable-web-bluetooth-new-permissions-backend**
+><ins>**For Chrome to retain Bluetooth connection information between sessions, set the following flag to "ENABLED".**</ins>
+><ins>**In Chrome address bar, Navigate to:  chrome://flags/#enable-web-bluetooth-new-permissions-backend**</ins>
 
 
 ## Supported Lego Interfaces/Bricks
