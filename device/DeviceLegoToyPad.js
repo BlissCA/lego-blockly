@@ -74,10 +74,12 @@ export class LegoToyPad {
       await this.device.open();
       this._log("ToyPad opened.");
 
-      navigator.hid.addEventListener("disconnect", e => {
-        if (e.device === this.device) {
+      // Unplugged: the Device Manager stops the program, removes the pad and greys its row
+      navigator.hid.addEventListener("disconnect", this._onHidDisc = e => {
+        if (e.device === this.device && this.name && !this._isLost) {
+          this._isLost = true;
           this._log("ToyPad physically disconnected.");
-          this.disconnect();   // your own cleanup
+          this.manager?.handleDeviceLost?.(this);
         }
       });
 
@@ -474,12 +476,20 @@ export class LegoToyPad {
     });
   }
 
+  // Called by the Device Manager for a lost device: drop the link without sending anything
+  async forceDisconnect() {
+    this.queueActive = false;
+    this.status = "Disconnected";
+    await this._safeClose();
+  }
+
   // ------------------------------------------------------------
   // SAFE CLOSE
   // ------------------------------------------------------------
   async _safeClose() {
     try {
       if (this._onInput) this.device?.removeEventListener?.("inputreport", this._onInput);
+      if (this._onHidDisc) { navigator.hid?.removeEventListener?.("disconnect", this._onHidDisc); this._onHidDisc = null; }
       if (this.device && this.device.opened) {
         try { await this.device.close(); } catch (_) {}
       }

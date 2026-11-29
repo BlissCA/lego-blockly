@@ -939,7 +939,9 @@ export class DeviceManager {
         if (found.handle) connect = { [LOCAL_OPT[transport]]: found.handle };
         else if (allowPicker) connect = { [LOCAL_OPT[transport]]: await this._pickLocalDevice(entry, transport) };
         else waitMsg = found.count > 1 ? `${found.count} identical ${transport === "serial" ? "ports" : "devices"}: click Connect to choose`
-                                       : "not found: plugged in? Or click Connect";
+                                       : (transport !== "serial" && !entry.info?.serialNumber)
+                                         ? "not found: plugged in? (after unplugging it, Chrome asks again) click Connect"
+                                         : "not found: plugged in? Or click Connect";
       }
       if (!connect && !allowPicker) {
         set("idle", waitMsg);

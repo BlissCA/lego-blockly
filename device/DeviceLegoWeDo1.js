@@ -72,6 +72,11 @@ export class LegoWeDo1 {
       await this.device.open();
       this._log("HID device opened.");
 
+      // Unplugged: Chrome fires "disconnect" on navigator.hid (the device object is dead after that)
+      navigator.hid.addEventListener("disconnect", this._onHidDisc = e => {
+        if (e.device === this.device) this._lost("unplugged");
+      });
+
       // Enable receiving input reports (if supported)
       if (this.device.receiveReports) {
         await this.device.receiveReports(true);
@@ -215,7 +220,7 @@ export class LegoWeDo1 {
         0, 0, 0, 0, 0
       ]);
 
-      await this.device.sendReport(0, data);
+      await this._report(data);
     });
   }
 
@@ -355,7 +360,40 @@ export class LegoWeDo1 {
     }
 
     const data = new Uint8Array(arr);
-    await this.device.sendReport(0x00, data);
+    await this._report(data);
+  }
+
+  // ------------------------------------------------------------
+  // LOST DEVICE (unplugged): Chrome's "disconnect" event, or a report that fails / gets no answer
+  // ------------------------------------------------------------
+  async _report(data) {
+    const dev = this.device;
+    let timer;
+    try {
+      await Promise.race([
+        dev.sendReport(0, data),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("no answer from the USB device")), 1000); }),
+      ]);
+    } catch (err) {
+      this._lost("send failed: " + (err?.message || err));
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  _lost(why) {
+    if (this._isLost || !this.name) return;
+    this._isLost = true;
+    this._log(`Device lost (${why}).`);
+    this.manager?.handleDeviceLost?.(this);   // stops the program, removes the device, greys its row
+  }
+
+  // Called by the Device Manager for a lost device: drop the link without sending anything
+  async forceDisconnect() {
+    this.queueActive = false;
+    this.status = "Disconnected";
+    await this._safeClose();
   }
 
   // ------------------------------------------------------------
@@ -364,6 +402,7 @@ export class LegoWeDo1 {
   async _safeClose() {
     try {
       if (this._onInput) this.device?.removeEventListener?.("inputreport", this._onInput);
+      if (this._onHidDisc) { navigator.hid?.removeEventListener?.("disconnect", this._onHidDisc); this._onHidDisc = null; }
       if (this.device && this.device.opened) {
         try { await this.device.close(); } catch (_) {}
       }
