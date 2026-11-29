@@ -44,7 +44,8 @@ body {
   background: #fafafa;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  padding-top: 4px;
   padding-bottom: 40px;
   position: relative;
   transition: width 0.15s ease;
@@ -84,10 +85,21 @@ body {
   display: none;
 }
 
+/* Titles of the panel: no default h2 margins (more room for the lists) */
+#right-panel h2 {
+  margin: 0;
+  font-size: 1.2em;
+}
+
 #devicesList {
   border: 1px solid #ddd;
   padding: 4px;
   min-height: 80px;
+  height: 35%;           /* the Status log takes the rest */
+  flex: 0 0 auto;
+  overflow-y: auto;
+  resize: vertical;      /* drag the bottom-right corner */
+  box-sizing: border-box;
   background: #fff;
   font-size: 13px;
 }
@@ -153,7 +165,7 @@ body {
 }
 
 #devicesActions {
-  margin-top: 4px;
+  margin-top: 0;
   text-align: right;
 }
 
@@ -161,7 +173,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 16px;
+  margin-top: 6px;
 }
 
 .statusClearBtn {
@@ -172,6 +184,7 @@ body {
 
 #statusLog {
   flex: 1;
+  min-height: 60px;
   border: 1px solid #ddd;
   padding: 4px;
   margin: 0;
