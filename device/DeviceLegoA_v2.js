@@ -2,6 +2,9 @@
 // ES-module Lego Interface A v2 driver for the Arduino adapter.
 
 export class LegoInterfaceA_v2 {
+  // Devices panel reconnection (deviceManager.reconnect): the transports this driver can be found again on
+  static reconnect = { serial: {} };
+
   constructor(name, manager) {
     this.name = name;
     this.manager = manager;
@@ -100,12 +103,13 @@ export class LegoInterfaceA_v2 {
 
   // ---------------- Connection + Handshake ----------------
 
-  async connect() {
+  // opts.port: the saved serial port when the Device Manager reconnects (no picker)
+  async connect(opts = {}) {
     this.setStatus("connecting", "Requesting port...");
     this.log("Requesting serial port...");
 
     try {
-      this.port = await window.autoSelectPort();
+      this.port = opts?.port || await window.autoSelectPort();
     } catch (err) {
       this.log("User cancelled port selection");
       throw err;

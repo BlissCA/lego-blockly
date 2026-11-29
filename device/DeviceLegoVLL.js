@@ -5,6 +5,9 @@
 const VLL_ABORT = Symbol("VLL_ABORT");
 
 export class LegoVLL {
+  // Devices panel reconnection (deviceManager.reconnect): the transports this driver can be found again on
+  static reconnect = { serial: {} };
+
   constructor(name, manager) {
     this.name = name;
     this.manager = manager;
@@ -39,13 +42,14 @@ export class LegoVLL {
   // ------------------------------------------------------------
   // CONNECT (not queued)
   // ------------------------------------------------------------
-  async connect() {
+  // opts.port: the saved serial port when the Device Manager reconnects (no picker)
+  async connect(opts = {}) {
     try {
       this._logStatus("Requesting serial port for LEGO VLL…");
 
       // User selects port
       try {
-        this.port = await window.autoSelectPort();
+        this.port = opts?.port || await window.autoSelectPort();
       } catch (err) {
         this._logStatus("User cancelled port selection");
         throw err;

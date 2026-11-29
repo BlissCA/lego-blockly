@@ -221,6 +221,9 @@ export function encodeVllPacket(code) {
 }
 
 export class LegoRcx {
+  // Devices panel reconnection (deviceManager.reconnect): the transports this driver can be found again on
+  static reconnect = { serial: {}, usb: {} }   // serial tower (RCXSER / CM) or USB tower (RCXUSB);
+
   constructor(name = null, manager = null) {
     this.name = name;
     this.manager = manager;

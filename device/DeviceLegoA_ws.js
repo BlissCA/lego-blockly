@@ -5,6 +5,8 @@
 import { LegoInterfaceA_v2 } from "./DeviceLegoA_v2.js";
 
 export class LegoInterfaceA_ws extends LegoInterfaceA_v2 {
+  static reconnect = null;   // WebSocket bridge: not reconnected from the Devices panel
+
   constructor(name, manager, wsUrl) {
     super(name, manager);
 

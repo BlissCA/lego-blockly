@@ -15,6 +15,9 @@ import { LegoPFIR } from "./DeviceLegoPFIR.js";
  *  - Safe fallback for readHandset(channel, port): returns "none".
  */
 export class LegoPFIRrcx extends LegoPFIR {
+  // Devices panel reconnection (deviceManager.reconnect): serial, not the BLE gateway's settings; the transports this driver can be found again on
+  static reconnect = { serial: {} };
+
   constructor(name, manager) {
     super(name, manager);
 
@@ -71,11 +74,12 @@ export class LegoPFIRrcx extends LegoPFIR {
   // ------------------------------------------------------------
   // Web Serial Connection
   // ------------------------------------------------------------
-  async connect() {
+  // opts.port: the saved serial port when the Device Manager reconnects (no picker)
+  async connect(opts = {}) {
     try {
       this.log("Requesting RCX Serial IR Tower...");
 
-      this.port = await navigator.serial.requestPort();
+      this.port = opts?.port || await navigator.serial.requestPort();
 
       // Standard 3-wire serial (TX/RX/GND) at 115200 baud
       await this.port.open({ baudRate: 115200 });

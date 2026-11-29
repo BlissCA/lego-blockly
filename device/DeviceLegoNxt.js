@@ -1,6 +1,9 @@
 // device/DeviceLegoNxt.js
 
 export class LegoNxt {
+  // Devices panel reconnection (deviceManager.reconnect): the transports this driver can be found again on
+  static reconnect = { serial: {}, usb: {} }   // Bluetooth SPP port or USB;
+
   constructor(name, manager) {
     this.name = name;
     this.manager = manager;
@@ -30,15 +33,16 @@ export class LegoNxt {
   }
 
 
-	async connect() {
+	// opts.port / opts.usbDevice: the saved NXT when the Device Manager reconnects (no picker)
+	async connect(opts = {}) {
 			this.log("Connecting to NXT...");
 
 			// ---------------------------------------------------------
 			// STEP 1 — Try Bluetooth first (filtered)
 			// ---------------------------------------------------------
-			try {
-					// Always show Serial picker
-					this.port = await navigator.serial.requestPort();
+			if (!opts?.usbDevice) try {
+					// Serial picker (unless reconnecting a saved port)
+					this.port = opts?.port || await navigator.serial.requestPort();
 					this.isBluetooth = true;
 
 					// --- Open BT serial port ---
@@ -70,6 +74,7 @@ export class LegoNxt {
 					return;
 
 			} catch (err) {
+					if (opts?.port) throw err;   // reconnecting over Bluetooth: no USB picker
 					if (err.name === "AbortError") {
 							this.log("User cancelled Bluetooth port selection.");
 					} else {
@@ -83,7 +88,7 @@ export class LegoNxt {
 			this.log("Requesting NXT USB device...");
 
 			try {
-					this.device = await navigator.usb.requestDevice({
+					this.device = opts?.usbDevice || await navigator.usb.requestDevice({
 							filters: [{ vendorId: 0x0694 }]
 					});
 

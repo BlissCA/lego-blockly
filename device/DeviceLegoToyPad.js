@@ -6,6 +6,9 @@
 // HID IN : reportId = 0x56 (events: tag placed/removed, region, UID, etc.)
 
 export class LegoToyPad {
+  // Devices panel reconnection (deviceManager.reconnect): the transports this driver can be found again on
+  static reconnect = { hid: {} };
+
   constructor(name, manager) {
     this.name = name;
     this.manager = manager;
@@ -51,11 +54,12 @@ export class LegoToyPad {
   // ------------------------------------------------------------
   // CONNECT
   // ------------------------------------------------------------
-  async connect() {
+  // opts.hidDevice: the saved HID device when the Device Manager reconnects (no picker)
+  async connect(opts = {}) {
     try {
       this._log("Requesting LEGO ToyPad HID device…");
 
-      const devices = await navigator.hid.requestDevice({
+      const devices = opts?.hidDevice ? [opts.hidDevice] : await navigator.hid.requestDevice({
         filters: [{
           vendorId: 0x0E6F,
           productId: 0x0241
@@ -83,7 +87,7 @@ export class LegoToyPad {
       await this._sendWake();
 
       // Listen for input reports (tag events)
-      this.device.addEventListener("inputreport", e => {
+      this.device.addEventListener("inputreport", this._onInput = e => {
         try {
           if (e.reportId !== 0) return;
           const data = new Uint8Array(e.data.buffer);
@@ -475,6 +479,7 @@ export class LegoToyPad {
   // ------------------------------------------------------------
   async _safeClose() {
     try {
+      if (this._onInput) this.device?.removeEventListener?.("inputreport", this._onInput);
       if (this.device && this.device.opened) {
         try { await this.device.close(); } catch (_) {}
       }

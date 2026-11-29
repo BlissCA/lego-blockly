@@ -128,6 +128,60 @@ function hasConnectedDevices() {
 
 
 
+// ---------------- Devices panel reconnection: serial / USB / HID transports ----------------
+// connect() option that carries the found object, per transport
+const LOCAL_OPT = { serial: "port", usb: "usbDevice", hid: "hidDevice" };
+
+/** Connection data of a driver without getConnectionInfo(), read from its live transport object. */
+function transportInfo(dev) {
+  if (!dev.constructor?.reconnect) return null;
+  const bt = dev.device;
+  if (bt?.gatt && bt.id) {
+    return { info: { transport: "ble", id: bt.id, bleName: bt.name || null, hubName: dev.hubName || null }, handle: bt };
+  }
+  const usb = [dev.usbDevice, dev.device].find(x => x && typeof x.claimInterface === "function");
+  if (usb) {
+    return { info: { transport: "usb", vendorId: usb.vendorId, productId: usb.productId,
+                     serialNumber: usb.serialNumber || null, productName: usb.productName || null }, handle: usb };
+  }
+  const hid = [dev.hidDevice, dev.device].find(x => x && typeof x.sendReport === "function");
+  if (hid) {
+    return { info: { transport: "hid", vendorId: hid.vendorId, productId: hid.productId, productName: hid.productName || null }, handle: hid };
+  }
+  const port = dev.port;
+  if (port && typeof port.getInfo === "function" && typeof port.open === "function") {
+    let pi = {};
+    try { pi = port.getInfo() || {}; } catch (_) {}
+    return { info: { transport: "serial", usbVendorId: pi.usbVendorId ?? null, usbProductId: pi.usbProductId ?? null,
+                     bluetoothServiceClassId: pi.bluetoothServiceClassId ?? null }, handle: port };
+  }
+  return null;
+}
+
+/** The driver class's reconnect settings for one transport: { transport: "ble", … } or { serial: {}, usb: {} }. */
+function reconnectSpec(cls, transport) {
+  const rc = DRIVER_CLASSES[cls]?.reconnect;
+  if (!rc || !transport) return null;
+  if (rc.transport === transport) return rc;
+  return rc[transport] || null;
+}
+
+function localIsOpen(x, transport) {
+  return transport === "serial" ? !!(x.readable || x.writable) : !!x.opened;
+}
+
+function localMatches(info, x, transport) {
+  const same = (a, b) => (a ?? null) === (b ?? null);
+  if (transport === "serial") {
+    let pi = {};
+    try { pi = x.getInfo?.() || {}; } catch (_) {}
+    return same(info.usbVendorId, pi.usbVendorId) && same(info.usbProductId, pi.usbProductId) &&
+           same(info.bluetoothServiceClassId, pi.bluetoothServiceClassId);
+  }
+  if (x.vendorId !== info.vendorId || x.productId !== info.productId) return false;
+  return transport !== "usb" || !info.serialNumber || x.serialNumber === info.serialNumber;
+}
+
 export class DeviceManager {
   constructor() {
     this.devices = [];
@@ -238,12 +292,7 @@ export class DeviceManager {
   _liveInfo(dev) {
     let live = null;
     try { live = dev.getConnectionInfo?.() || null; } catch (_) {}
-    if (!live && !dev.getConnectionInfo && dev.constructor?.reconnect?.transport === "ble" && dev.device?.id) {
-      live = {
-        info: { transport: "ble", id: dev.device.id, bleName: dev.device.name || null, hubName: dev.hubName || null },
-        handle: dev.device
-      };
-    }
+    if (!live && !dev.getConnectionInfo) live = transportInfo(dev);
     const prev = this._conn.get(dev);
     return { info: live?.info ?? prev?.info ?? null, handle: live?.handle ?? prev?.handle ?? null };
   }
@@ -344,7 +393,7 @@ export class DeviceManager {
     const dev = new LegoInterfaceA(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
       this._addDevice(dev);
       return dev;
 
@@ -365,7 +414,7 @@ export class DeviceManager {
     const dev = new LegoInterfaceA_v2(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
       this._addDevice(dev);
       return dev;
 
@@ -407,7 +456,7 @@ export class DeviceManager {
     const dev = new LegoInterfaceB(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
       this._addDevice(dev);
       return dev;
 
@@ -428,7 +477,7 @@ export class DeviceManager {
     const dev = new LegoRcx(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect?.port || null);   // saved serial tower port when reconnecting
       if (dev.status === "Connected") {
         this._addDevice(dev);
         return dev;
@@ -452,7 +501,7 @@ export class DeviceManager {
     const dev = new LegoRcx(this._takeWantedName(), this);
 
     try {
-      await dev.connectUsbTower();
+      await dev.connectUsbTower(this.connectContext?.connect?.usbDevice || null);   // saved USB tower when reconnecting
       if (dev.status === "Connected") {
         this._addDevice(dev);
         return dev;
@@ -476,7 +525,7 @@ export class DeviceManager {
     const dev = new LegoNxt(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
       if (dev.status === "Connected") {
         this._addDevice(dev);
         return dev;
@@ -500,7 +549,7 @@ export class DeviceManager {
     const dev = new LegoWeDo1(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
       if (dev.status === "Connected") {
         this._addDevice(dev);
         return dev;
@@ -545,7 +594,7 @@ export class DeviceManager {
     const dev = new LegoVLL(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
       this._addDevice(dev);
       return dev;
 
@@ -608,7 +657,7 @@ export class DeviceManager {
     const dev = new LegoToyPad(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
       this._addDevice(dev);
       return dev;
 
@@ -672,7 +721,7 @@ export class DeviceManager {
     const dev = new LegoPFIRrcx(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
       this._addDevice(dev, false); // Don't log status here, PF IR logs its own status
       return dev;
 
@@ -808,6 +857,51 @@ export class DeviceManager {
   }
 
   /**
+   * Serial port / USB / HID device of a greyed-out entry without the picker: this session's object, else the only
+   * device Chrome already allowed (getPorts / getDevices, kept across reloads) that matches the saved USB ids and is
+   * not used by another device of the list. Returns { handle, count } (count = matching free devices).
+   */
+  async _findLocalDevice(entry, transport) {
+    const inUse = new Set();
+    for (const d of this.devices) { const h = this._liveInfo(d).handle; if (h) inUse.add(h); }
+    for (const k of this.known) if (k !== entry && k.handle) inUse.add(k.handle);   // another grey row's port
+    let list = [];
+    try {
+      if (transport === "serial") list = (await navigator.serial?.getPorts?.()) || [];
+      else if (transport === "usb") list = (await navigator.usb?.getDevices?.()) || [];
+      else if (transport === "hid") list = (await navigator.hid?.getDevices?.()) || [];
+    } catch (_) { list = []; }
+    if (entry.handle && list.includes(entry.handle) && !localIsOpen(entry.handle, transport)) return { handle: entry.handle, count: 1 };
+    const free = list.filter(x => !inUse.has(x) && !localIsOpen(x, transport) && localMatches(entry.info || {}, x, transport));
+    return free.length === 1 ? { handle: free[0], count: 1 } : { handle: null, count: free.length };
+  }
+
+  /** Chrome's serial / USB / HID picker, filtered to the saved USB ids (needs a click). */
+  async _pickLocalDevice(entry, transport) {
+    const i = entry.info || {};
+    if (transport === "serial") {
+      if (i.usbVendorId != null) {
+        const f = { usbVendorId: i.usbVendorId };
+        if (i.usbProductId != null) f.usbProductId = i.usbProductId;
+        return navigator.serial.requestPort({ filters: [f] });
+      }
+      if (i.bluetoothServiceClassId != null) {
+        return navigator.serial.requestPort({ filters: [{ bluetoothServiceClassId: i.bluetoothServiceClassId }],
+                                              allowedBluetoothServiceClassIds: [i.bluetoothServiceClassId] });
+      }
+      return navigator.serial.requestPort();   // Bluetooth SPP COM port (no USB ids)
+    }
+    if (transport === "usb") {
+      const f = { vendorId: i.vendorId, productId: i.productId };
+      if (i.serialNumber) f.serialNumber = i.serialNumber;
+      return navigator.usb.requestDevice({ filters: [f] });
+    }
+    const list = await navigator.hid.requestDevice({ filters: [{ vendorId: i.vendorId, productId: i.productId }] });
+    if (!list?.length) throw Object.assign(new Error("No device selected"), { name: "NotFoundError" });
+    return list[0];
+  }
+
+  /**
    * Connects a greyed-out device again, with its saved name. allowPicker: a click started it, so a picker
    * may open (Connect button); false for "Connect all" (only devices that need no picker).
    * Never throws: returns { ok, needsPicker, message }.
@@ -817,7 +911,8 @@ export class DeviceManager {
     if (!entry) return { ok: false, message: "not in the list" };
     const connectByKey = window.connectByKey;
     if (typeof connectByKey !== "function") return { ok: false, message: "app not ready" };
-    const rc = DRIVER_CLASSES[entry.cls]?.reconnect || null;
+    const transport = entry.info?.transport || null;
+    const rc = reconnectSpec(entry.cls, transport);
     const set = (state, message) => {
       entry.state = state;
       entry.message = message;
@@ -827,7 +922,8 @@ export class DeviceManager {
     set("connecting", "connecting...");
     try {
       let connect;   // options for the driver's connect(); undefined = the driver opens its own picker
-      if (rc?.transport === "ble") {
+      let waitMsg = "click Connect to choose it";
+      if (rc && transport === "ble") {
         const device = await this._findBleDevice(entry);
         if (device) {
           if (device !== entry.handle && !(await waitForAdvertisement(device, 8000))) {
@@ -837,9 +933,16 @@ export class DeviceManager {
         } else if (allowPicker) {
           connect = { device: await this._pickBleDevice(entry, rc) };
         }
+      } else if (rc && LOCAL_OPT[transport]) {
+        // serial / USB / HID: this session's object, else the one allowed device that matches (no Chrome flag needed)
+        const found = await this._findLocalDevice(entry, transport);
+        if (found.handle) connect = { [LOCAL_OPT[transport]]: found.handle };
+        else if (allowPicker) connect = { [LOCAL_OPT[transport]]: await this._pickLocalDevice(entry, transport) };
+        else waitMsg = found.count > 1 ? `${found.count} identical ${transport === "serial" ? "ports" : "devices"}: click Connect to choose`
+                                       : "not found: plugged in? Or click Connect";
       }
       if (!connect && !allowPicker) {
-        set("idle", "click Connect to choose it");
+        set("idle", waitMsg);
         return { ok: false, needsPicker: true, message: entry.message };
       }
 

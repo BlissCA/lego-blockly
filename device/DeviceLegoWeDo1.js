@@ -6,6 +6,9 @@
 // Commands are queued (Blockly-compatible)
 
 export class LegoWeDo1 {
+  // Devices panel reconnection (deviceManager.reconnect): the transports this driver can be found again on
+  static reconnect = { hid: {} };
+
   constructor(name, manager) {
     this.name = name;
     this.manager = manager;
@@ -51,11 +54,12 @@ export class LegoWeDo1 {
   // ------------------------------------------------------------
   // CONNECT
   // ------------------------------------------------------------
-  async connect() {
+  // opts.hidDevice: the saved HID device when the Device Manager reconnects (no picker)
+  async connect(opts = {}) {
     try {
       this._log("Requesting LEGO WeDo 1.0 HID device…");
 
-      const devices = await navigator.hid.requestDevice({
+      const devices = opts?.hidDevice ? [opts.hidDevice] : await navigator.hid.requestDevice({
         filters: [{ vendorId: 0x0694, productId: 0x0003 }]
       });
 
@@ -74,7 +78,7 @@ export class LegoWeDo1 {
       }
 
       // Listen for sensor updates (8‑byte packets on reportId 0)
-      this.device.addEventListener("inputreport", e => {
+      this.device.addEventListener("inputreport", this._onInput = e => {
         if (e.reportId !== 0) return;
 
         const d = new Uint8Array(e.data.buffer);
@@ -359,6 +363,7 @@ export class LegoWeDo1 {
   // ------------------------------------------------------------
   async _safeClose() {
     try {
+      if (this._onInput) this.device?.removeEventListener?.("inputreport", this._onInput);
       if (this.device && this.device.opened) {
         try { await this.device.close(); } catch (_) {}
       }
