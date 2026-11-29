@@ -326,6 +326,7 @@ export class LegoSpike3 {
 
     await this.setNotificationInterval(SPIKE3.notifyIntervalMs);
     this.ready = true;
+    this._ensureHelper().catch(() => {});   // the motor helper may still run on the hub (reconnect): ask it
     this.log(`Connected as ${this.name}`);
     this.setStatus("connected", "Connected");
     window.logStatus?.(`Connected: ${this.name}`);
@@ -473,6 +474,7 @@ export class LegoSpike3 {
       case MSG.FLOW_NOTIF: {
         const action = msg[1];
         this.programRunning = action === 0;
+        if (action === 0) this._startedAt = performance.now();
         if (action !== 0) { this.helperReady = false; this._failCalls("the program on the hub stopped"); }
         this.log(`Program ${action === 0 ? "started" : "stopped"}`);
         return;
@@ -708,7 +710,7 @@ export class LegoSpike3 {
     slot = this._slot(slot);
     const r = await this._request(new Uint8Array([MSG.FLOW_REQ, 0x00, slot]), MSG.FLOW_RES);
     if (r[1] !== 0) throw new Error(`The hub refused to start slot ${slot} (empty slot, or no program.py in it)`);
-    this.runningSlot = slot; this.programRunning = true;
+    this.runningSlot = slot; this.programRunning = true; this._startedAt = performance.now();
     return true;
   }
 
@@ -771,6 +773,9 @@ export class LegoSpike3 {
     this._lastTunnel = text;
     if (SPIKE3.debug.tunnel) console.log("[SPIKE3] tunnel <-", text);
     const bm = /^0,btn,([LR]),([01])$/.exec(text);            // button event from the motor helper
+    const rm = /^0,rdy,(\d+)/.exec(text);                    // the motor helper has just started
+    if (rm) this._markHelperReady(Number(rm[1]), "started");
+    else if (bm && !this.helperReady) this._markHelperReady(this.helperVersion ?? null, "found");
     if (bm) { const b = this._btn[bm[1]]; if (bm[2] === "1") { b.held = true; b.pressed = true; } else { b.held = false; b.released = true; } }
     this._handleHelperReply(text);
     if (!HELPER_REPLY_RE.test(text)) { this._inbox.push(text); if (this._inbox.length > 200) this._inbox.shift(); }
@@ -836,7 +841,7 @@ export class LegoSpike3 {
    * Replaces whatever program is in that slot (default slot 19).
    */
   async uploadMotorHelper({ slot = SPIKE3.helperSlot, start = true } = {}) {
-    if (this.programRunning) { try { await this.stopProgram(); await _sleep(300); } catch {} }
+    if (this.programRunning || this.helperReady) { try { await this.stopProgram(); await _sleep(300); } catch {} }
     await this.uploadProgram(SPIKE_MOTOR_HELPER_PY, { slot, name: "program.py" });
     if (!start) return { slot, started: false };
     this._rxTrace = [];
@@ -849,11 +854,7 @@ export class LegoSpike3 {
       throw new Error(`The motor helper did not answer within ${SPIKE3.helperReadyTimeoutMs} ms. What the hub sent meanwhile: ${seen}. ` +
                       "Run  await dev.testTunnel()  to check the tunnel with a minimal program, and  await dev.stopProgram()  to stop the helper.");
     }
-    this._resetButtons();
-    this.helperReady = true;
-    this.helperVersion = Number(text.split(",")[2]);
-    if (this.helperVersion !== SPIKE_MOTOR_HELPER_VERSION) this.log(`Helper version ${this.helperVersion} (driver expects ${SPIKE_MOTOR_HELPER_VERSION})`);
-    this.log("Motor helper running.");
+    this._markHelperReady(Number(text.split(",")[2]), "started");   // normally done already by the 0,rdy message
     return { slot, started: true, version: this.helperVersion };
   }
 
@@ -861,6 +862,50 @@ export class LegoSpike3 {
   async stopMotorHelper() {
     if (this.helperReady) { try { await this._helperSend("sa"); } catch {} }
     await this.stopProgram();
+  }
+
+  _markHelperReady(version, how) {
+    if (how === "started") this._resetButtons();
+    const was = this.helperReady;
+    this.helperReady = true;
+    if (version != null && Number.isFinite(version)) this.helperVersion = version;
+    if (!was) this.log(`Motor helper ${how === "started" ? "running" : "already running on the hub"}` +
+                       (this.helperVersion != null ? ` (v${this.helperVersion})` : "") + ".");
+    if (!was && this.helperVersion != null && this.helperVersion !== SPIKE_MOTOR_HELPER_VERSION) {
+      this.log(`Helper version ${this.helperVersion} (driver expects ${SPIKE_MOTOR_HELPER_VERSION}): upload the motor helper again`);
+    }
+  }
+
+  /** One ping to the helper: its version, or null when nothing answers within ms. */
+  _pingHelper(ms = 500) {
+    const id = (this._seq = (this._seq % 99999) + 1);
+    return new Promise(resolve => {
+      const call = { done: false, resolve: v => resolve(Number(v)), reject: () => resolve(null), timer: null };
+      call.timer = setTimeout(() => { this._calls.delete(id); resolve(null); }, ms);
+      this._calls.set(id, call);
+      Promise.resolve().then(() => this.sendMessage(`${id},ping`))
+        .catch(() => { clearTimeout(call.timer); this._calls.delete(id); resolve(null); });
+    });
+  }
+
+  /**
+   * The helper is not known to run (new connection, or a 'Start program' of its slot): ping it, and right after a
+   * program start wait for its 0,rdy (up to helperReadyTimeoutMs). Throws when it does not answer.
+   */
+  async _ensureHelper() {
+    if (this.helperReady) return;
+    if (!this._helperProbe) {
+      this._helperProbe = (async () => {
+        const sinceStart = this._startedAt ? performance.now() - this._startedAt : Infinity;
+        const until = performance.now() + Math.max(1000, SPIKE3.helperReadyTimeoutMs - sinceStart);
+        while (!this.helperReady && this.rx && !window?.stopRequested && performance.now() < until) {
+          const v = await this._pingHelper(500);
+          if (v != null && !Number.isNaN(v)) this._markHelperReady(v, "found");
+        }
+      })().finally(() => { this._helperProbe = null; });
+    }
+    await this._helperProbe;
+    this._requireHelper();
   }
 
   _requireHelper() {
@@ -893,7 +938,7 @@ export class LegoSpike3 {
 
   /** Send a helper command. wait: "ok" (default) | "done" | false (fire and forget). */
   _helperSend(cmd, { wait = false, timeoutMs = 120000 } = {}) {
-    this._requireHelper();
+    if (!this.helperReady) return this._ensureHelper().then(() => this._helperSend(cmd, { wait, timeoutMs }));
     const id = (this._seq = (this._seq % 99999) + 1);
     const line = `${id},${cmd}`;
     if (!wait) { return this.sendMessage(line); }
@@ -1009,8 +1054,8 @@ export class LegoSpike3 {
    * (the last two are true once since the previous check, then reset). Needs the motor helper running on the hub:
    * the buttons are not part of the hub's Bluetooth sensor stream, the helper watches them and reports the changes.
    */
-  buttonState(side, mode = "held") {
-    this._requireHelper();
+  async buttonState(side, mode = "held") {
+    await this._ensureHelper();
     const b = this._btn[this._btnSide(side)];
     switch (String(mode).toLowerCase().replace(/[\s_-]/g, "")) {
       case "held": return b.held;

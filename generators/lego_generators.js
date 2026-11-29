@@ -2622,7 +2622,7 @@ javascriptGenerator.forBlock["spike_button"] = function (block) {
   const side = block.getFieldValue("SIDE");
   const mode = block.getFieldValue("MODE");
   return [
-    `deviceManager.getDeviceByName("${dev}").buttonState("${side}", "${mode}")`,
+    `(await deviceManager.getDeviceByName("${dev}").buttonState("${side}", "${mode}"))`,
     javascriptGenerator.ORDER_ATOMIC
   ];
 };
