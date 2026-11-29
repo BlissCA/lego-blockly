@@ -31,6 +31,35 @@ char boardId[7] = "";   // board ID, see initBoardId()
 bool standby = false;
 uint8_t blocklyHsIdx = 0;   // a new handshake while in Blockly mode (page reloaded, port reopened without reset)
 
+// TC Logo streams its output bytes continuously (about one per ms): in legacy mode the outputs follow the bytes only
+// once 8 came within 100 ms, and again after 1 s without any byte. A lone byte is ignored: after a reset (button,
+// ESP32 EN) the LEGO Blockly app, which does not know yet, keeps sending its keep-alive (0x02 every 1.9 s), and
+// 0x02 = "output 1 on" for TC Logo.
+const uint8_t  TCLOGO_ARM_BYTES = 8;
+const uint32_t TCLOGO_ARM_US    = 100000;    // 8 bytes within 100 ms
+const uint32_t TCLOGO_IDLE_US   = 1000000;   // 1 s without a byte: a stream is needed again
+uint8_t  tclogoCount   = 0;
+uint32_t tclogoFirstUs = 0;
+uint32_t tclogoLastUs  = 0;
+bool     tclogoArmed   = false;
+
+bool tclogoArm(uint32_t now) {
+  if (tclogoArmed && (uint32_t)(now - tclogoLastUs) > TCLOGO_IDLE_US) tclogoArmed = false;
+  tclogoLastUs = now;
+  if (tclogoArmed) return true;
+  if (tclogoCount == 0 || (uint32_t)(now - tclogoFirstUs) > TCLOGO_ARM_US) {
+    tclogoCount   = 0;
+    tclogoFirstUs = now;
+  }
+  if (++tclogoCount >= TCLOGO_ARM_BYTES) {
+    tclogoArmed = true;
+    tclogoCount = 0;
+    return true;
+  }
+  return false;
+}
+
+
 BluetoothSerial SerialBT;
 
 // ---------------- Pin mapping ----------------
@@ -565,6 +594,11 @@ void legacyApplyByte(uint8_t inboundByte, uint32_t now, bool &forceUpdate) {
 uint8_t hsHeld[7];
 uint32_t hsHeldUs = 0;
 
+// A legacy byte: applied only within a TC Logo stream (see tclogoArm)
+void legacyByte(uint8_t b, uint32_t now, bool &forceUpdate) {
+  if (tclogoArm(now)) legacyApplyByte(b, now, forceUpdate);
+}
+
 void loopLegacy(Stream &port) {
   uint8_t currentInputs = 0x00;
   if (digitalRead(IN_PINS[0]) == HIGH) currentInputs |= 0x40;
@@ -573,7 +607,7 @@ void loopLegacy(Stream &port) {
   bool forceUpdate = false;
 
   if (hs_idx > 0 && (uint32_t)(micros() - hsHeldUs) > 100000) {   // no handshake after all: apply the held bytes
-    for (uint8_t k = 0; k < hs_idx; k++) legacyApplyByte(hsHeld[k], micros(), forceUpdate);
+    for (uint8_t k = 0; k < hs_idx; k++) legacyByte(hsHeld[k], micros(), forceUpdate);
     hs_idx = 0;
   }
 
@@ -599,10 +633,10 @@ void loopLegacy(Stream &port) {
       }
     } else {
       // Not the handshake: apply the held bytes, then this one (or hold it if it starts a new handshake)
-      for (uint8_t k = 0; k < hs_idx; k++) legacyApplyByte(hsHeld[k], now, forceUpdate);
+      for (uint8_t k = 0; k < hs_idx; k++) legacyByte(hsHeld[k], now, forceUpdate);
       hs_idx = 0;
       if (inboundByte == (uint8_t)HS[0]) { hsHeldUs = now; hsHeld[hs_idx++] = inboundByte; }
-      else legacyApplyByte(inboundByte, now, forceUpdate);
+      else legacyByte(inboundByte, now, forceUpdate);
     }
   }
 
@@ -646,6 +680,8 @@ void resetOutputs() {
   connected   = false;
   currentMode = MODE_NONE;
   hs_idx      = 0;   // drop held handshake bytes (never applied to the outputs)
+  tclogoArmed = false;
+  tclogoCount = 0;
 }
 
 // ---------------- Board ID (LEGO Blockly reconnection) ----------------

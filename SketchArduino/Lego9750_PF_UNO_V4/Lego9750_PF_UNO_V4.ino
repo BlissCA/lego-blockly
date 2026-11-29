@@ -16,6 +16,35 @@ char boardId[7] = "";   // board ID, see initBoardId()
 bool standby = false;
 uint8_t blocklyHsIdx = 0;   // a new handshake while in Blockly mode (page reloaded, port reopened without reset)
 
+// TC Logo streams its output bytes continuously (about one per ms): in legacy mode the outputs follow the bytes only
+// once 8 came within 100 ms, and again after 1 s without any byte. A lone byte is ignored: after a reset (button,
+// ESP32 EN) the LEGO Blockly app, which does not know yet, keeps sending its keep-alive (0x02 every 1.9 s), and
+// 0x02 = "output 1 on" for TC Logo.
+const uint8_t  TCLOGO_ARM_BYTES = 8;
+const uint32_t TCLOGO_ARM_US    = 100000;    // 8 bytes within 100 ms
+const uint32_t TCLOGO_IDLE_US   = 1000000;   // 1 s without a byte: a stream is needed again
+uint8_t  tclogoCount   = 0;
+uint32_t tclogoFirstUs = 0;
+uint32_t tclogoLastUs  = 0;
+bool     tclogoArmed   = false;
+
+bool tclogoArm(uint32_t now) {
+  if (tclogoArmed && (uint32_t)(now - tclogoLastUs) > TCLOGO_IDLE_US) tclogoArmed = false;
+  tclogoLastUs = now;
+  if (tclogoArmed) return true;
+  if (tclogoCount == 0 || (uint32_t)(now - tclogoFirstUs) > TCLOGO_ARM_US) {
+    tclogoCount   = 0;
+    tclogoFirstUs = now;
+  }
+  if (++tclogoCount >= TCLOGO_ARM_BYTES) {
+    tclogoArmed = true;
+    tclogoCount = 0;
+    return true;
+  }
+  return false;
+}
+
+
 
 // ---------------- Pin mapping ----------------
 const uint8_t OUT_PINS[6]      = {3, 5, 6, 9, 10, 11};  // Outputs 0-5
@@ -571,6 +600,10 @@ void loopLegacy_TCLOGO() {
     uint32_t interval = (Serial.available() > 8) ? 900 : 1000;
     if ((uint32_t)(micros() - lastApplyUs) >= interval) {
       uint8_t inboundByte = (uint8_t)Serial.read();
+      if (!tclogoArm(micros())) {   // not a TC Logo stream (yet): ignored, see tclogoArm()
+        lastApplyUs = micros();
+        return;
+      }
       legacyOutputByte = inboundByte & 0x3F;
 
       for (int i = 0; i < 6; i++) {

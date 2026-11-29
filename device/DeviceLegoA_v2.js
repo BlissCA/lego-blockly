@@ -317,6 +317,17 @@ export class LegoInterfaceA_v2 {
   }
 
   processIncomingBytes(bytes) {
+    // "READY" in the packet stream: the gateway restarted (reset button, power): it is back in legacy mode and
+    // has forgotten the handshake, so the connection is over (it used to take the 5 s packet timeout)
+    for (const b of bytes) {
+      this._textTail = ((this._textTail || "") + String.fromCharCode(b)).slice(-5);
+      if (this._textTail === "READY" && this.readingActive && this.packetCount > 0) {   // a late first READY is not a restart
+        this._textTail = "";
+        this.log("Gateway restarted (READY received).");
+        this.manager?.handleDeviceLost?.(this);
+        return;
+      }
+    }
     for (let b of bytes) {
       this.packetBuffer.push(b);
 
