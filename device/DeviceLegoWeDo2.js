@@ -443,11 +443,11 @@ export class LegoWeDo2 {
   async motorPower(portId = 0x01, power = 50) {
     const dev = this.portDevices[portId];
     if (!dev?.isMotor) {
-      this.log(`setMotorPower: port ${portId} is not a motor (type=${dev?.type || 0})`);
+      this.log(`motorPower: port ${portId} is not a motor (type=${dev?.type || 0})`);
       return;
     }
     if (!this.charOutputCmd) {
-      this.log("setMotorPower: output characteristic not available");
+      this.log("motorPower: output characteristic not available");
       return;
     }
 
@@ -470,7 +470,7 @@ export class LegoWeDo2 {
   }
 
   async motorTime(portId = 0x01, power = 50, durationMs = 1000, brake = 0) {
-    await this.setMotorPower(portId, power);
+    await this.motorPower(portId, power);
     await new Promise(resolve => setTimeout(resolve, durationMs));
     await this.motorStop(portId, brake);
   }
