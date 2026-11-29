@@ -441,6 +441,11 @@ export class LegoWeDo2 {
   // ---------------- Motor Control ----------------
 
   async motorPower(portId = 0x01, power = 50) {
+    this._cancelTimed(portId);   // a new order ends a running motorTime on this port
+    return this._setPower(portId, power);
+  }
+
+  async _setPower(portId, power) {
     const dev = this.portDevices[portId];
     if (!dev?.isMotor) {
       this.log(`motorPower: port ${portId} is not a motor (type=${dev?.type || 0})`);
@@ -463,16 +468,37 @@ export class LegoWeDo2 {
   }
 
   async motorStop(portId = 0x01, brake = 0) {
-		const value = brake ? 0x7F : 0x00;
-
-    await this.motorPower(portId, value);
+    this._cancelTimed(portId);
+    await this._setPower(portId, brake ? 0x7F : 0x00);   // 127 = brake, 0 = float
     //this.log(`Motor port ${portId} stopped`);
   }
 
-  async motorTime(portId = 0x01, power = 50, durationMs = 1000, brake = 0) {
-    await this.motorPower(portId, power);
-    await new Promise(resolve => setTimeout(resolve, durationMs));
-    await this.motorStop(portId, brake);
+  /**
+   * Run the motor for durationMs, then float (brake 0) or brake. wait = false: returns at once, the motor stops by
+   * itself. A later motorPower / motorStop / motorTime on the same port, STOP or a disconnect ends the run early.
+   */
+  async motorTime(portId = 0x01, power = 50, durationMs = 1000, brake = 0, { wait = true } = {}) {
+    this._cancelTimed(portId);
+    const token = {};
+    (this._timed ||= {})[portId] = token;
+    await this._setPower(portId, power);
+    const end = performance.now() + Math.max(0, Number(durationMs) || 0);
+    const finish = async () => {
+      for (;;) {
+        if (this._timed?.[portId] !== token || window?.stopRequested || !this.isConnected) return;
+        const left = end - performance.now();
+        if (left <= 0) break;
+        await new Promise(r => setTimeout(r, Math.min(20, left)));
+      }
+      delete this._timed[portId];
+      await this._setPower(portId, brake ? 0x7F : 0x00);
+    };
+    if (wait) await finish();
+    else finish().catch(e => this.log("motorTime: " + (e?.message || e)));
+  }
+
+  _cancelTimed(portId) {
+    if (this._timed) delete this._timed[portId];
   }
 
   // ---------------- RGB LED Control ---------------- 

@@ -3114,7 +3114,7 @@ javascriptGenerator.forBlock["wedo2_mot_time"] = function (block) {
   shouldStop();
   const dev = deviceManager.getDeviceByName("${dev}");
   if (!dev) throw new Error("Device lost");
-  await dev.motorTime(${port},${time},${power},${brake});
+  await dev.motorTime(${port}, ${power}, ${time}, ${brake}, { wait: ${block.getFieldValue("WAIT") !== "FALSE"} });
 }
 `;
 };

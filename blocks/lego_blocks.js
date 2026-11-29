@@ -4961,7 +4961,7 @@ window.addEventListener("load", () => {
     },
     {
       "type": "wedo2_mot_time",
-      "message0": "%1 mot %2 ms %3 power %4 brake %5",
+      "message0": "%1 mot %2 ms %3 power %4 brake %5 wait %6",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getWeDo2Dropdown },
         {
@@ -4992,12 +4992,17 @@ window.addEventListener("load", () => {
           "name": "BRAKE",
           "check": ["Number"],
         },
+        {
+          "type": "field_checkbox",
+          "name": "WAIT",
+          "checked": true
+        }
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 90,
-      "tooltip": "run motor for specified time in milliseconds"
+      "tooltip": "Run the motor for a time in milliseconds, then float (brake 0) or brake (>0). Wait unchecked: the program goes on at once, the motor stops by itself."
     },
     {
       "type": "wedo2_led",
