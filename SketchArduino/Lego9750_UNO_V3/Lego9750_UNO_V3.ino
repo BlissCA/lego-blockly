@@ -4,6 +4,10 @@
 // NON‑BLOCKING TCLOGO timing (no delayMicroseconds)
 
 
+#include <EEPROM.h>
+
+char boardId[7] = "";   // board ID, see initBoardId()
+
 // ---------------- Pin mapping ----------------
 const uint8_t OUT_PINS[6]      = {3, 5, 6, 9, 10, 11};  // Outputs 0-5
 const uint8_t IN_PINS[2]       = {7, 8};                // Inputs 6-7
@@ -67,6 +71,9 @@ void waitForHandshake_Blockly() {
       if (c == HANDSHAKE_JS[idx]) {
         idx++;
         if (idx >= targetLen) {
+          Serial.print("ID=");
+          Serial.print(boardId);
+          Serial.print(";");
           Serial.print(HANDSHAKE_ARD);
           Serial.flush();
           delay(50);
@@ -243,7 +250,35 @@ void loopLegacy_TCLOGO() {
 // =========================================================
 //                     SETUP
 // =========================================================
+// ---------------- Board ID (LEGO Blockly reconnection) ----------------
+// 6 hex digits, created once at random and kept at the end of the EEPROM. Sent as "ID=XXXXXX;" just before the
+// handshake reply: after a page reload the app tells identical boards (same USB chip) apart with it.
+// New ID: write 0xFF at EEPROM address BOARD_ID_ADDR, then reset the board.
+const int BOARD_ID_ADDR = E2END - 4;   // 'I', 'D', then 3 ID bytes
+
+void initBoardId() {
+  uint8_t b[3];
+  if (EEPROM.read(BOARD_ID_ADDR) == 'I' && EEPROM.read(BOARD_ID_ADDR + 1) == 'D') {
+    for (uint8_t i = 0; i < 3; i++) b[i] = EEPROM.read(BOARD_ID_ADDR + 2 + i);
+  } else {
+    // Seed from the noise of the unconnected analog inputs and the timing of the conversions
+    uint32_t seed = micros();
+    for (uint8_t k = 0; k < 16; k++) {
+      for (uint8_t p = 0; p < 6; p++) seed = seed * 33 + analogRead(A0 + p) + (micros() & 0xFF);
+    }
+    randomSeed(seed);
+    for (uint8_t i = 0; i < 3; i++) {
+      b[i] = (uint8_t)random(256);
+      EEPROM.update(BOARD_ID_ADDR + 2 + i, b[i]);
+    }
+    EEPROM.update(BOARD_ID_ADDR, 'I');
+    EEPROM.update(BOARD_ID_ADDR + 1, 'D');
+  }
+  sprintf(boardId, "%02X%02X%02X", b[0], b[1], b[2]);
+}
+
 void setup() {
+  initBoardId();   // before the pins are set up (reads the floating analog inputs)
   // PWM outputs
   for (uint8_t i = 0; i < 6; i++) {
     pinMode(OUT_PINS[i], OUTPUT);

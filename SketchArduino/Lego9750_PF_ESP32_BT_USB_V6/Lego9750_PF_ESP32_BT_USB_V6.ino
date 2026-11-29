@@ -19,8 +19,10 @@
 #include "esp_bt_main.h"
 #include "esp_gap_bt_api.h"
 #include "driver/rmt.h"
+#include "esp_mac.h"
 
 Stream* activeSerial = nullptr;
+char boardId[7] = "";   // board ID, see initBoardId()
 BluetoothSerial SerialBT;
 
 // ---------------- Pin mapping ----------------
@@ -317,6 +319,9 @@ void waitForHandshakePartial(Stream &port, uint8_t startIdx) {
       if (c == HANDSHAKE_JS[idx]) {
         idx++;
         if (idx >= targetLen) {
+          port.print("ID=");
+          port.print(boardId);
+          port.print(";");
           port.print(HANDSHAKE_ARD);
           port.flush();
           delay(50);
@@ -607,6 +612,19 @@ void resetOutputs() {
   currentMode = MODE_NONE;
 }
 
+// ---------------- Board ID (LEGO Blockly reconnection) ----------------
+// Last 3 bytes of the Bluetooth MAC address (unique per chip, shown by Windows in the device properties).
+// Sent as "ID=XXXXXX;" just before the handshake reply (USB and Bluetooth): after a page reload the app tells
+// identical boards apart with it. Also added to the Bluetooth name so two gateways look different in the pickers.
+const char *BT_NAME_BASE    = "LEGO_InterfaceA";   // Bluetooth name = LEGO_InterfaceA_XXXXXX
+const bool  BT_NAME_WITH_ID = true;                // false: the Bluetooth name is BT_NAME_BASE only
+
+void initBoardId() {
+  uint8_t mac[6] = {0};
+  esp_read_mac(mac, ESP_MAC_BT);
+  snprintf(boardId, sizeof(boardId), "%02X%02X%02X", mac[3], mac[4], mac[5]);
+}
+
 // =========================================================
 // SETUP
 // =========================================================
@@ -614,6 +632,7 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("ESP32 LEGO Interface A – Dual Mode (Core 3.x / 3.3.11 Compatible)");
+  initBoardId();
 
   // 1. PWM outputs: In Core 3.x, use ledcAttach(pin, freq, resolution)
   for (uint8_t i = 0; i < 6; i++) {
@@ -634,10 +653,11 @@ void setup() {
 
   // 4. Bluetooth SPP Setup:
   // Start BluetoothSerial first so Bluedroid stack is initialized
-  if (!SerialBT.begin("LEGO_InterfaceA_BT_Blockly")) {
+  String btName = BT_NAME_WITH_ID ? String(BT_NAME_BASE) + "_" + boardId : String(BT_NAME_BASE);
+  if (!SerialBT.begin(btName)) {
     Serial.println("[ERROR] Failed to start BluetoothSerial!");
   } else {
-    Serial.println("Bluetooth SPP active, ready for Blockly or Legacy on Core 3.x.");
+    Serial.println("Bluetooth SPP active as " + btName + ", ready for Blockly or Legacy on Core 3.x.");
   }
 
   // 5. Register GAP callback for Auto-Confirming Windows 10/11 PIN/NIP verification dialog!

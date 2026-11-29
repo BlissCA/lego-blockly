@@ -12,6 +12,7 @@ export class LegoInterfaceA_v2 {
     this.port = null;
     this.reader = null;
     this.writer = null;
+    this.boardId = null;   // "ID=XXXXXX;" sent by the gateway sketch before its handshake reply (null: older sketch)
 
     // Inputs 6,7: state + rotation counters
     this.inputState = { 6: false, 7: false };
@@ -103,18 +104,60 @@ export class LegoInterfaceA_v2 {
 
   // ---------------- Connection + Handshake ----------------
 
-  // opts.port: the saved serial port when the Device Manager reconnects (no picker)
+  // opts.port: the saved serial port when the Device Manager reconnects (no picker).
+  // opts.ports + opts.boardId: identical ports (same USB chip, or Bluetooth COM ports): each one is tried until the
+  // gateway with that board ID answers. opts.port + opts.boardId: the port must hold that board.
   async connect(opts = {}) {
     this.setStatus("connecting", "Requesting port...");
-    this.log("Requesting serial port...");
+    const wantId = opts?.boardId || null;
+    const ports = opts?.ports?.length ? opts.ports : null;
 
-    try {
-      this.port = opts?.port || await window.autoSelectPort();
-    } catch (err) {
-      this.log("User cancelled port selection");
-      throw err;
+    if (!ports) {
+      this.log("Requesting serial port...");
+      let port;
+      try {
+        port = opts?.port || await window.autoSelectPort();
+      } catch (err) {
+        this.log("User cancelled port selection");
+        throw err;
+      }
+      try {
+        await this._openAndHandshake(port);
+      } catch (err) {
+        await this.forceDisconnect();
+        throw err;
+      }
+      if (wantId && this.boardId !== wantId) {
+        const found = this.boardId;
+        await this._closePort();
+        await this.forceDisconnect();
+        throw new Error(`another board on this port (ID ${found || "none"}, not ${wantId}): click Connect to choose`);
+      }
+      return this._connected();
     }
 
+    let tried = 0;
+    for (const port of ports) {
+      tried++;
+      try {
+        await this._openAndHandshake(port);
+      } catch (err) {
+        this.log(`Port ${tried}/${ports.length}: ${err?.message || err}`);
+        continue;
+      }
+      if (this.boardId === wantId) return this._connected();
+      this.log(`Port ${tried}/${ports.length}: board ${this.boardId || "without ID"}, looking for ${wantId}`);
+      await this._closePort();
+    }
+    this.setStatus("error", "Board not found");
+    await this.forceDisconnect();
+    throw new Error(`board ${wantId} not found on the ${ports.length} ports: click Connect to choose`);
+  }
+
+  /** Opens the port, waits for READY, does the handshake (reads the board ID). Closes the port on failure. */
+  async _openAndHandshake(port) {
+    this.port = port;
+    this.boardId = null;
     await this.port.open({
       baudRate: 115200,
       dataBits: 8,
@@ -147,10 +190,25 @@ export class LegoInterfaceA_v2 {
     } catch (err) {
       this.log("Handshake failed, cleaning up...");
       this.setStatus("error", "Handshake failed");
-      await this.forceDisconnect();
+      await this._closePort();
       throw err;
     }
+    if (this.boardId) this.log(`Board ID ${this.boardId}`);
+  }
 
+  /** Closes the port of a failed / wrong-board attempt, keeps the name (no device-list change). */
+  async _closePort() {
+    try { await this.reader?.cancel(); } catch {}
+    try { this.reader?.releaseLock(); } catch {}
+    this.reader = null;
+    if (this.port?.writable) {
+      try { const w = this.port.writable.getWriter(); await w.write(this.FORCE_DISCONNECT_CMD); w.releaseLock(); } catch {}
+    }
+    try { await this.port?.close(); } catch {}
+    this.port = null;
+  }
+
+  _connected() {
     // DeviceManager allocates the name AFTER successful connection
     if (!this.name) {
       this.name = this.manager._allocateName("LegoA");
@@ -198,6 +256,8 @@ export class LegoInterfaceA_v2 {
 						if (value) {
 							buffer += decoder.decode(value, { stream: true });
 							if (buffer.includes(this.HANDSHAKE_REPLY)) {
+								const m = /ID=([0-9A-Fa-f]{4,16});/.exec(buffer);
+								this.boardId = m ? m[1].toUpperCase() : null;
 								return this.HANDSHAKE_REPLY;
 							}
 						}

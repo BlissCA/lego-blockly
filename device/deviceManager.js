@@ -152,8 +152,12 @@ function transportInfo(dev) {
   if (port && typeof port.getInfo === "function" && typeof port.open === "function") {
     let pi = {};
     try { pi = port.getInfo() || {}; } catch (_) {}
-    return { info: { transport: "serial", usbVendorId: pi.usbVendorId ?? null, usbProductId: pi.usbProductId ?? null,
-                     bluetoothServiceClassId: pi.bluetoothServiceClassId ?? null }, handle: port };
+    const info = { transport: "serial", usbVendorId: pi.usbVendorId ?? null, usbProductId: pi.usbProductId ?? null,
+                   bluetoothServiceClassId: pi.bluetoothServiceClassId ?? null };
+    // A gateway that sends a board ID (Interface A sketches): it tells identical ports apart, and id lets a fresh
+    // Connect of the same board take its greyed-out name (as for BLE)
+    if (dev.boardId) { info.boardId = dev.boardId; info.id = "board:" + dev.boardId; }
+    return { info, handle: port };
   }
   return null;
 }
@@ -871,9 +875,9 @@ export class DeviceManager {
       else if (transport === "usb") list = (await navigator.usb?.getDevices?.()) || [];
       else if (transport === "hid") list = (await navigator.hid?.getDevices?.()) || [];
     } catch (_) { list = []; }
-    if (entry.handle && list.includes(entry.handle) && !localIsOpen(entry.handle, transport)) return { handle: entry.handle, count: 1 };
+    if (entry.handle && list.includes(entry.handle) && !localIsOpen(entry.handle, transport)) return { handle: entry.handle, count: 1, own: true };
     const free = list.filter(x => !inUse.has(x) && !localIsOpen(x, transport) && localMatches(entry.info || {}, x, transport));
-    return free.length === 1 ? { handle: free[0], count: 1 } : { handle: null, count: free.length };
+    return free.length === 1 ? { handle: free[0], count: 1, free } : { handle: null, count: free.length, free };
   }
 
   /** Chrome's serial / USB / HID picker, filtered to the saved USB ids (needs a click). */
@@ -920,8 +924,8 @@ export class DeviceManager {
     };
 
     set("connecting", "connecting...");
+    let connect;   // options for the driver's connect(); undefined = the driver opens its own picker
     try {
-      let connect;   // options for the driver's connect(); undefined = the driver opens its own picker
       let waitMsg = "click Connect to choose it";
       if (rc && transport === "ble") {
         const device = await this._findBleDevice(entry);
@@ -936,7 +940,14 @@ export class DeviceManager {
       } else if (rc && LOCAL_OPT[transport]) {
         // serial / USB / HID: this session's object, else the one allowed device that matches (no Chrome flag needed)
         const found = await this._findLocalDevice(entry, transport);
-        if (found.handle) connect = { [LOCAL_OPT[transport]]: found.handle };
+        // Board ID saved (Interface A gateway): the port must hold that board; several identical ports are tried
+        // one by one. After a failed search the next Connect click opens the picker.
+        const boardId = transport === "serial" && !entry.probeFailed ? entry.info?.boardId || null : null;
+        if (entry.probeFailed && !found.own) {
+          if (allowPicker) connect = { [LOCAL_OPT[transport]]: await this._pickLocalDevice(entry, transport) };
+          else waitMsg = `board ${entry.info?.boardId} not found: click Connect to choose`;
+        } else if (found.handle) connect = { [LOCAL_OPT[transport]]: found.handle, boardId: found.own ? null : boardId };
+        else if (found.count > 1 && boardId) connect = { ports: found.free, boardId };
         else if (allowPicker) connect = { [LOCAL_OPT[transport]]: await this._pickLocalDevice(entry, transport) };
         else waitMsg = found.count > 1 ? `${found.count} identical ${transport === "serial" ? "ports" : "devices"}: click Connect to choose`
                                        : (transport !== "serial" && !entry.info?.serialNumber)
@@ -962,6 +973,7 @@ export class DeviceManager {
       return { ok: true };
 
     } catch (err) {
+      if (connect?.boardId) entry.probeFailed = true;   // board not found: the next Connect click shows the picker
       const text = String(err?.message || err);
       const cancelled = err?.name === "NotFoundError" || /cancel/i.test(text);
       const short = cancelled ? "cancelled" : (text.length > 70 ? text.slice(0, 67) + "..." : text);
