@@ -186,6 +186,9 @@ while True:
 const HELPER_REPLY_RE = /^\d+,(ok|done|err)\b|^0,(rdy|btn),/;
 
 export class LegoSpike3 {
+  // Devices panel reconnection (deviceManager.reconnect): picker filters, the saved name is added to each
+  static reconnect = { transport: "ble", filters: [{ services: [SPIKE3_SERVICE_UUID] }], optionalServices: [SPIKE3_SERVICE_UUID] };
+
   constructor(name, manager) {
     this.name = name || null;
     this.manager = manager;
@@ -253,10 +256,11 @@ export class LegoSpike3 {
   }
 
   // ---------------- Connect / disconnect ----------------
-  async connect() {
-    this.setStatus("connecting", "Requesting SPIKE hub...");
-    let device;
-    try {
+  async connect(opts = {}) {
+    // opts.device: the hub's BluetoothDevice when the Device Manager reconnects a saved hub (no picker)
+    let device = opts?.device || null;
+    this.setStatus("connecting", device ? "Reconnecting SPIKE hub..." : "Requesting SPIKE hub...");
+    if (!device) try {
       device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SPIKE3_SERVICE_UUID] }] });
     } catch (err) {
       this.log("No SPIKE hub selected");
@@ -355,6 +359,8 @@ export class LegoSpike3 {
     try { if (this.tx) { this.tx.removeEventListener("characteristicvaluechanged", this._notifyBound); try { await this.tx.stopNotifications(); } catch {} } } catch {}
     try { if (this.device?.gatt?.connected) await this.device.gatt.disconnect(); } catch (e) { if (clean) this.log("BLE disconnect error: " + (e?.message || e)); }
     if (this.name) { this.manager?._removeDevice?.(this); this.name = null; }
+    // A new driver object may reuse this BluetoothDevice (reconnect): stop listening to it
+    if (this._onGattDisc) this.device?.removeEventListener?.("gattserverdisconnected", this._onGattDisc);
     this.device = this.server = this.service = this.rx = this.tx = null;
   }
 

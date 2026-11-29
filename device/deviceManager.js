@@ -238,6 +238,12 @@ export class DeviceManager {
   _liveInfo(dev) {
     let live = null;
     try { live = dev.getConnectionInfo?.() || null; } catch (_) {}
+    if (!live && !dev.getConnectionInfo && dev.constructor?.reconnect?.transport === "ble" && dev.device?.id) {
+      live = {
+        info: { transport: "ble", id: dev.device.id, bleName: dev.device.name || null, hubName: dev.hubName || null },
+        handle: dev.device
+      };
+    }
     const prev = this._conn.get(dev);
     return { info: live?.info ?? prev?.info ?? null, handle: live?.handle ?? prev?.handle ?? null };
   }
@@ -518,7 +524,7 @@ export class DeviceManager {
     const dev = new LegoWeDo2(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { device } when reconnecting a saved device
       this._addDevice(dev, false); // Don't log status here, WeDo2 logs its own status
       return dev;
 
@@ -581,7 +587,7 @@ export class DeviceManager {
     const dev = new LegoSpike3(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { device } when reconnecting a saved device
       this._addDevice(dev, false); // Don't log status here, SPIKE logs its own status
       return dev;
 
@@ -645,7 +651,7 @@ export class DeviceManager {
     const dev = new LegoPFIR(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { device } when reconnecting a saved device
       this._addDevice(dev, false); // Don't log status here, PF IR logs its own status
       return dev;
 
@@ -687,7 +693,7 @@ export class DeviceManager {
     const dev = new CCubesESP32BLE(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { device } when reconnecting a saved device
       this._addDevice(dev, false); // Don't log status here, PF IR logs its own status
       return dev;
 
@@ -708,7 +714,7 @@ export class DeviceManager {
     const dev = new ESP32io(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { device } when reconnecting a saved device
       this._addDevice(dev, false); // Don't log status here, ESP32io logs its own status
       return dev;
 

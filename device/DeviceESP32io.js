@@ -102,6 +102,9 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const round2 = v => Math.round(v * 100) / 100;
 
 export class ESP32io {
+  // Devices panel reconnection (deviceManager.reconnect): picker filters, the saved name is added to each
+  static reconnect = { transport: "ble", filters: [{ manufacturerData: [ESP32IO_MARKER] }, { namePrefix: ESP32IO.fwName }], optionalServices: [ESP32IO_SERVICE_UUID] };
+
   constructor(name, manager) {
     this.name = name || null;
     this.manager = manager;
@@ -157,11 +160,12 @@ export class ESP32io {
   }
 
   // ---------------- Connection ----------------
-  async connect() {
+  async connect(opts = {}) {
     if (!navigator.bluetooth) throw new Error("Web Bluetooth API is not supported in this browser.");
-    this.setStatus("connecting", "Requesting ESP32io via Bluetooth...");
+    // opts.device: the board's BluetoothDevice when the Device Manager reconnects a saved board (no picker)
+    this.setStatus("connecting", opts?.device ? "Reconnecting ESP32io..." : "Requesting ESP32io via Bluetooth...");
 
-    const device = await navigator.bluetooth.requestDevice({
+    const device = opts?.device || await navigator.bluetooth.requestDevice({
       filters: [
         { manufacturerData: [ESP32IO_MARKER] },
         { namePrefix: ESP32IO.fwName }

@@ -11,6 +11,9 @@ const NUS_CHAR_RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 const NUS_CHAR_TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
 export class CCubesESP32BLE {
+  // Devices panel reconnection (deviceManager.reconnect): picker filters, the saved name is added to each
+  static reconnect = { transport: "ble", filters: [{ name: "CCubes_ESP32_Bridge" }, { namePrefix: "CCubes_ESP32" }], optionalServices: [NUS_SERVICE_UUID] };
+
   constructor(name, manager) {
     this.name = name || null;
     this.manager = manager;
@@ -219,11 +222,12 @@ export class CCubesESP32BLE {
     }
   }
 
-  async connect() {
-    this.setStatus("connecting", "Requesting ESP32 Wireless Bridge via Bluetooth...");
+  async connect(opts = {}) {
+    // opts.device: the bridge's BluetoothDevice when the Device Manager reconnects a saved one (no picker)
+    this.setStatus("connecting", opts?.device ? "Reconnecting ESP32 Wireless Bridge..." : "Requesting ESP32 Wireless Bridge via Bluetooth...");
     if (!navigator.bluetooth) throw new Error("Web Bluetooth API is not supported in this browser.");
 
-    const device = await navigator.bluetooth.requestDevice({
+    const device = opts?.device || await navigator.bluetooth.requestDevice({
       filters: [
         { name: "CCubes_ESP32_Bridge" },
         { namePrefix: "CCubes_ESP32" }
@@ -232,6 +236,7 @@ export class CCubesESP32BLE {
     });
 
     this.device = device;
+    this.device.removeEventListener("gattserverdisconnected", this._onGattDisconnect);
     this.device.addEventListener("gattserverdisconnected", this._onGattDisconnect);
 
     this.server = await this.device.gatt.connect();
@@ -265,6 +270,7 @@ export class CCubesESP32BLE {
           this.charTx.removeEventListener("characteristicvaluechanged", this._handleNotification);
         } catch (_) {}
       }
+      this.device?.removeEventListener?.("gattserverdisconnected", this._onGattDisconnect);
       if (this.device?.gatt?.connected) this.device.gatt.disconnect();
       this.isConnected = false;
       this.cubes[1].isConnected = false;
@@ -278,6 +284,7 @@ export class CCubesESP32BLE {
 
   async forceDisconnect() {
     this.queueActive = false;
+    this.device?.removeEventListener?.("gattserverdisconnected", this._onGattDisconnect);
     try { if (this.device?.gatt?.connected) this.device.gatt.disconnect(); } catch (_) {}
     this.isConnected = false;
     this.setStatus("disconnected", "Force disconnected");

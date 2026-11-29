@@ -32,6 +32,9 @@ function clamp(value, min, max) {
 }
 
 export class LegoWeDo2 {
+  // Devices panel reconnection (deviceManager.reconnect): picker filters, the saved name is added to each
+  static reconnect = { transport: "ble", filters: [{ services: [WEDO_SERVICE_MAIN] }], optionalServices: [WEDO_SERVICE_MAIN, WEDO_SERVICE_IO] };
+
   constructor(name, manager) {
     this.name = name || null;
     this.manager = manager;
@@ -128,12 +131,13 @@ export class LegoWeDo2 {
 
   // ---------------- Connection Lifecycle ----------------
 
-  async connect() {
-    this.setStatus("connecting", "Requesting WeDo 2.0 hub...");
+  async connect(opts = {}) {
+    // opts.device: the hub's BluetoothDevice when the Device Manager reconnects a saved hub (no picker)
+    let device = opts?.device || null;
+    this.setStatus("connecting", device ? "Reconnecting WeDo 2.0 hub..." : "Requesting WeDo 2.0 hub...");
     this.log("Connecting to WeDo 2.0 hub...");
 
-    let device;
-    try {
+    if (!device) try {
       device = await navigator.bluetooth.requestDevice({
         filters: [
           { services: [WEDO_SERVICE_MAIN] }
@@ -151,12 +155,16 @@ export class LegoWeDo2 {
 
     this.device = device;
 
-    // Lost-device detection
-    this.device.addEventListener("gattserverdisconnected", () => {
-      this.log("GATT server disconnected — device lost.");
-      this.manager?.handleDeviceLost?.(this);
-      this.forceDisconnect().catch(() => {});
-    });
+    // Lost-device detection (named: removed on disconnect, a later driver object may reuse this device)
+    if (!this._onGattDisc) {
+      this._onGattDisc = () => {
+        this.log("GATT server disconnected — device lost.");
+        this.manager?.handleDeviceLost?.(this);
+        this.forceDisconnect().catch(() => {});
+      };
+    }
+    this.device.removeEventListener("gattserverdisconnected", this._onGattDisc);
+    this.device.addEventListener("gattserverdisconnected", this._onGattDisc);
 
     this.setStatus("connecting", "Connecting via BLE...");
     this.log(`Connecting to GATT server on ${device.name || "WeDo 2.0 hub"}...`);
@@ -225,6 +233,7 @@ export class LegoWeDo2 {
         this.charSensorValue.removeEventListener("characteristicvaluechanged", this._onSensorValueNotification);
       }
 
+      if (this._onGattDisc) this.device?.removeEventListener?.("gattserverdisconnected", this._onGattDisc);
       if (this.server && this.server.connected) {
         await this.server.disconnect();
       }
@@ -241,6 +250,7 @@ export class LegoWeDo2 {
     try {
       this.queueActive = false;
 
+      if (this._onGattDisc) this.device?.removeEventListener?.("gattserverdisconnected", this._onGattDisc);
       if (this.device && this.device.gatt.connected) {
         this.device.gatt.disconnect();
       }

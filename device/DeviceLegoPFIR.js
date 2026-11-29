@@ -1,4 +1,7 @@
 export class LegoPFIR {
+  // Devices panel reconnection (deviceManager.reconnect): picker filters, the saved name is added to each
+  static reconnect = { transport: "ble", filters: [{ namePrefix: "PF-IR-Gateway" }], optionalServices: ["6e400001-b5a3-f393-e0a9-e50e24dcca9e"] };
+
   constructor(name, manager) {
     this.manager = manager;
     this.name = name || null;
@@ -93,11 +96,12 @@ export class LegoPFIR {
   // ------------------------------------------------------------
   // BLE Connect
   // ------------------------------------------------------------
-  async connect() {
+  async connect(opts = {}) {
     try {
-      this.log("Requesting PF-IR Gateway...");
+      // opts.device: the gateway's BluetoothDevice when the Device Manager reconnects a saved one (no picker)
+      this.log(opts?.device ? "Reconnecting PF-IR Gateway..." : "Requesting PF-IR Gateway...");
 
-      this.device = await navigator.bluetooth.requestDevice({
+      this.device = opts?.device || await navigator.bluetooth.requestDevice({
         filters: [{ namePrefix: "PF-IR-Gateway" }],
         optionalServices: ["6e400001-b5a3-f393-e0a9-e50e24dcca9e"]
       });
@@ -127,10 +131,15 @@ export class LegoPFIR {
       this.setStatus("connected", "Connected");
       window.logStatus?.(`Connected: ${this.name}`);
 
-      this.device.addEventListener("gattserverdisconnected", () => {
-        this.log("Disconnected");
-        this.setStatus("disconnected", "Disconnected");
-      });
+      if (!this._onGattDisc) {
+        this._onGattDisc = () => {
+          this.log("Disconnected");
+          this.setStatus("disconnected", "Disconnected");
+          this.manager?.handleDeviceLost?.(this);
+        };
+      }
+      this.device.removeEventListener("gattserverdisconnected", this._onGattDisc);
+      this.device.addEventListener("gattserverdisconnected", this._onGattDisc);
 
     } catch (err) {
       this.log(`Connect error: ${err}`);
@@ -158,6 +167,7 @@ export class LegoPFIR {
       });
       await this._writeRaw(payload);
 
+      this._stopListening();
       if (this.device?.gatt.connected) {
         this.device.gatt.disconnect();
       }
@@ -168,6 +178,18 @@ export class LegoPFIR {
     } catch (err) {
       this.log(`Disconnect error: ${err}`);
     }
+  }
+
+  // Lost gateway (deviceManager.handleDeviceLost) or failed disconnect: drop the link without the STOP frames
+  async forceDisconnect() {
+    this._stopListening();
+    try { if (this.device?.gatt?.connected) this.device.gatt.disconnect(); } catch (_) {}
+    this.setStatus("disconnected", "Disconnected");
+  }
+
+  // A new driver object may reuse this BluetoothDevice (reconnect): stop listening to it
+  _stopListening() {
+    if (this._onGattDisc) this.device?.removeEventListener?.("gattserverdisconnected", this._onGattDisc);
   }
 
   // ------------------------------------------------------------
