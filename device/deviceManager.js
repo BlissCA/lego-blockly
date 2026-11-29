@@ -72,6 +72,56 @@ setInterval(() => {
 }, 120000); // every 2 minutes
 
 
+// -------------------------
+// Reconnection helpers
+// -------------------------
+
+// Driver classes by constructor name (saved in the project as "cls"). A class with a static
+// "reconnect" description ({ transport: "ble", filters, optionalServices }) can be reconnected
+// without its picker; the others open their usual picker (with the saved name kept).
+const DRIVER_CLASSES = {
+  LegoInterfaceA, LegoInterfaceA_v2, LegoInterfaceA_ws, LegoInterfaceB, LegoRcx, LegoNxt, LegoWeDo1,
+  LegoWeDo2, LegoVLL, LegoLPF2, LegoSpike3, LegoToyPad, SBrick, LegoPFIR, LegoPFIRrcx, CCubesESP32BLE, ESP32io
+};
+
+/** Resolves true when the Bluetooth device advertises within ms (it is on and in range), false if not.
+ *  True at once when watchAdvertisements() is not available (Chrome without the new permissions backend). */
+function waitForAdvertisement(device, ms) {
+  if (typeof device?.watchAdvertisements !== "function") return Promise.resolve(true);
+  return new Promise(resolve => {
+    const ac = new AbortController();
+    let done = false;
+    const finish = (seen) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      device.removeEventListener("advertisementreceived", onAdv);
+      try { ac.abort(); } catch (_) {}
+      resolve(seen);
+    };
+    const onAdv = () => finish(true);
+    const timer = setTimeout(() => finish(false), ms);
+    device.addEventListener("advertisementreceived", onAdv);
+    device.watchAdvertisements({ signal: ac.signal }).catch(() => finish(true));   // cannot watch: just try to connect
+  });
+}
+
+/** Awaits promise; after ms calls onTimeout() (which must make the promise settle) and waits for it. */
+async function settleWithTimeout(promise, ms, onTimeout) {
+  let timer, timedOut = false;
+  const tick = new Promise(res => { timer = setTimeout(() => { timedOut = true; res(); }, ms); });
+  await Promise.race([promise.then(() => {}, () => {}), tick]);
+  clearTimeout(timer);
+  if (timedOut) {
+    try { onTimeout?.(); } catch (_) {}
+    const late = await Promise.race([promise.then(v => v, () => null), new Promise(r => setTimeout(() => r(null), 5000))]);
+    if (late) return late;
+    throw new Error(`no answer after ${Math.round(ms / 1000)} s: is it switched on and in range?`);
+  }
+  return promise;
+}
+
+
 function hasConnectedDevices() {
   return window.deviceManager?.devices?.length > 0;
 }
@@ -85,6 +135,17 @@ export class DeviceManager {
     // Devices the user is disconnecting (Disconnect / Disconnect All): the BLE "gattserverdisconnected"
     // event their disconnect() fires must not be reported as a lost device
     this._closing = new Set();
+
+    // Reconnection (Devices panel). Devices that were connected (this session, or in the loaded project)
+    // and are not connected now: shown greyed out in the Devices list, connected again with "Connect".
+    // Entry: { name, key (connect dropdown value), cls (driver class name), namePrefix, info (saved
+    // connection data, or null), handle (live BluetoothDevice / port of this session, or null),
+    // state: "idle" | "connecting" | "error", message }
+    this.known = [];
+    this._conn = new Map();      // connected device -> { key, info, handle } (recorded by _addDevice)
+    this._handles = new Map();   // connection id -> live object of this session (BluetoothDevice...)
+    this.connectContext = null;  // { key, name, connect } while main.js connectByKey() runs
+    this.lastConnectError = null;
 
     // Name management
     this.usedNames = new Set();
@@ -162,6 +223,60 @@ export class DeviceManager {
     }
   }
 
+  /** Name for the device being connected: the saved name when reconnecting a known device (main.js
+   *  connectByKey sets connectContext.name), claimed in the name tables; null = the driver allocates one. */
+  _takeWantedName() {
+    const name = this.connectContext?.name;
+    if (!name || this.devices.some(d => d.name === name)) return null;
+    const i = this.freeNames.indexOf(name);
+    if (i >= 0) this.freeNames.splice(i, 1);
+    this.usedNames.add(name);
+    return name;
+  }
+
+  /** The driver's connection data (getConnectionInfo(): { info, handle }), else what was recorded at connect. */
+  _liveInfo(dev) {
+    let live = null;
+    try { live = dev.getConnectionInfo?.() || null; } catch (_) {}
+    const prev = this._conn.get(dev);
+    return { info: live?.info ?? prev?.info ?? null, handle: live?.handle ?? prev?.handle ?? null };
+  }
+
+  /** Called by _addDevice: remembers how the device was connected and drops its greyed-out entry. */
+  _recordConnection(dev) {
+    const live = this._liveInfo(dev);
+    const key = this.connectContext?.key ?? this._conn.get(dev)?.key ?? null;
+    this._conn.set(dev, { key, info: live.info, handle: live.handle });
+    const id = live.info?.id;
+    if (id && live.handle) this._handles.set(id, live.handle);
+
+    // The same physical device as a greyed-out entry (same connection id) keeps that entry's name
+    const twin = id && this.known.find(k => k.info?.id === id && k.key === key && k.name !== dev.name);
+    if (twin && dev.name && !this.devices.some(d => d !== dev && d.name === twin.name)) {
+      const old = dev.name;
+      this._freeName(old);
+      const i = this.freeNames.indexOf(twin.name);
+      if (i >= 0) this.freeNames.splice(i, 1);
+      this.usedNames.add(twin.name);
+      dev.name = twin.name;
+      window.logStatus?.(`${old} is the saved device ${twin.name}: renamed ${twin.name}`);
+    }
+    this.known = this.known.filter(k => k.name !== dev.name);
+  }
+
+  /** Called by _removeDevice: the device stays in the Devices list, greyed out. */
+  _rememberDevice(dev) {
+    const conn = this._conn.get(dev);
+    const live = this._liveInfo(dev);
+    this._conn.delete(dev);
+    if (!dev.name || !conn?.key) return;
+    this.known = this.known.filter(k => k.name !== dev.name);
+    this.known.push({
+      name: dev.name, key: conn.key, cls: dev.constructor.name, namePrefix: dev.namePrefix ?? null,
+      info: live.info, handle: live.handle, state: "idle", message: ""
+    });
+  }
+
   // -------------------------
   // UI Helpers
   // -------------------------
@@ -181,6 +296,7 @@ export class DeviceManager {
 
   _addDevice(dev, isLogSts = true) {
     this.devices.push(dev);
+    this._recordConnection(dev);
     if (isLogSts) {
       window.logStatus?.(`Connected: ${dev.name}`);
     }
@@ -192,7 +308,13 @@ export class DeviceManager {
 
   _removeDevice(dev) {
     const idx = this.devices.indexOf(dev);
-    if (idx < 0) return;   // already removed (driver disconnect() and the manager can both call this)
+    if (idx < 0) {
+      // Already removed (driver disconnect() and the manager can both call this), or never added (failed
+      // connect after the name was allocated): free the name unless a connected device now has it
+      if (dev.name && !this.devices.some(d => d.name === dev.name)) this._freeName(dev.name);
+      return;
+    }
+    this._rememberDevice(dev);   // stays in the Devices list, greyed out
     this.devices.splice(idx, 1);
 
     // Free the name
@@ -213,7 +335,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoInterfaceA() {
-    const dev = new LegoInterfaceA(null, this);
+    const dev = new LegoInterfaceA(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -222,6 +344,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego A Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -233,7 +356,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoInterfaceA_v2() {
-    const dev = new LegoInterfaceA_v2(null, this);
+    const dev = new LegoInterfaceA_v2(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -242,6 +365,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego A V2 Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -253,7 +377,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoInterfaceA_ws(url) {
-    const dev = new LegoInterfaceA_ws(null, this, url);
+    const dev = new LegoInterfaceA_ws(this._takeWantedName(), this, url);
 
     try {
       await dev.connect();
@@ -262,6 +386,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego A WS Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -273,7 +398,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoInterfaceB() {
-    const dev = new LegoInterfaceB(null, this);
+    const dev = new LegoInterfaceB(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -282,6 +407,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego B Connection failed:", err);
+      this.lastConnectError = err;
       await dev.forceDisconnect();
       this._freeName(dev.name);
       return null;
@@ -293,7 +419,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectRcx() {
-    const dev = new LegoRcx(null, this);
+    const dev = new LegoRcx(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -306,6 +432,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("RCX connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       return null;
     }
@@ -316,7 +443,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectRcxUsb() {
-    const dev = new LegoRcx(null, this);
+    const dev = new LegoRcx(this._takeWantedName(), this);
 
     try {
       await dev.connectUsbTower();
@@ -329,6 +456,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("RCX USB IR Tower connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       return null;
     }
@@ -339,7 +467,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectNxt() {
-    const dev = new LegoNxt(null, this);
+    const dev = new LegoNxt(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -352,6 +480,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("NXT connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       return null;
     }
@@ -362,7 +491,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoWeDo1() {
-    const dev = new LegoWeDo1(null, this);
+    const dev = new LegoWeDo1(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -375,6 +504,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("WeDo 1.0 connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       return null;
     }
@@ -385,7 +515,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoWeDo2() {
-    const dev = new LegoWeDo2(null, this);
+    const dev = new LegoWeDo2(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -394,6 +524,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego WeDo 2.0 Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -405,7 +536,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoVLL() {
-    const dev = new LegoVLL(null, this);
+    const dev = new LegoVLL(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -414,6 +545,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego VLL Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -425,15 +557,16 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoLPF2() {
-    const dev = new LegoLPF2(null, this);
+    const dev = new LegoLPF2(this._takeWantedName(), this);
 
     try {
-      await dev.connect();
+      await dev.connect(this.connectContext?.connect);   // { device } when reconnecting a saved hub
       this._addDevice(dev, false); // Don't log status here, LPF2 logs its own status
       return dev;
 
     } catch (err) {
       console.warn("Lego LPF2 Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -445,7 +578,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoSpike3() {
-    const dev = new LegoSpike3(null, this);
+    const dev = new LegoSpike3(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -454,6 +587,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego SPIKE Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -465,7 +599,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoToyPad() {
-    const dev = new LegoToyPad(null, this);
+    const dev = new LegoToyPad(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -474,6 +608,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego ToyPad Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -486,7 +621,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectSBrick() {
-    const dev = new SBrick(null, this);
+    const dev = new SBrick(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -495,6 +630,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("SBrick Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -506,7 +642,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoPFIR() {
-    const dev = new LegoPFIR(null, this);
+    const dev = new LegoPFIR(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -515,6 +651,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego PF IR ESP32 Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -526,7 +663,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectLegoPFIRrcx() {
-    const dev = new LegoPFIRrcx(null, this);
+    const dev = new LegoPFIRrcx(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -535,6 +672,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Lego PF IR RCX Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -546,7 +684,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectCCubesESP32() {
-    const dev = new CCubesESP32BLE(null, this);
+    const dev = new CCubesESP32BLE(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -555,6 +693,7 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("Circuit Cubes Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
@@ -566,7 +705,7 @@ export class DeviceManager {
   // -------------------------
 
   async connectESP32io() {
-    const dev = new ESP32io(null, this);
+    const dev = new ESP32io(this._takeWantedName(), this);
 
     try {
       await dev.connect();
@@ -575,9 +714,149 @@ export class DeviceManager {
 
     } catch (err) {
       console.warn("ESP32io Connection failed:", err);
+      this.lastConnectError = err;
       await dev.disconnect();
       this._freeName(dev.name);
       return null;
+    }
+  }
+
+  // -------------------------
+  // Reconnection (Devices panel: greyed-out devices, Connect, Connect all, saved with the project)
+  // -------------------------
+
+  /** Devices for the block dropdowns: connected ones + greyed-out ones (the fields the filters read). */
+  listedDevices() {
+    return [
+      ...this.devices,
+      ...this.known.map(k => ({ name: k.name, namePrefix: k.namePrefix, constructor: { name: k.cls }, isKnown: true }))
+    ];
+  }
+
+  /** Connection data of the connected and greyed-out devices, saved in the project JSON ("legoDevices"). */
+  exportDevices() {
+    const list = [];
+    for (const dev of this.devices) {
+      const conn = this._conn.get(dev);
+      if (!dev.name || !conn?.key) continue;
+      list.push({ name: dev.name, key: conn.key, cls: dev.constructor.name, namePrefix: dev.namePrefix ?? null,
+                  info: this._liveInfo(dev).info });
+    }
+    for (const k of this.known) {
+      list.push({ name: k.name, key: k.key, cls: k.cls, namePrefix: k.namePrefix, info: k.info });
+    }
+    return list;
+  }
+
+  /** Loaded project: its devices that are not connected become the greyed-out entries. */
+  importDevices(list) {
+    this.known = [];
+    for (const d of Array.isArray(list) ? list : []) {
+      const name = String(d?.name ?? "").trim();
+      if (!name || !d.key || this.devices.some(x => x.name === name) || this.known.some(k => k.name === name)) continue;
+      const info = d.info && typeof d.info === "object" ? d.info : null;
+      this.known.push({
+        name, key: String(d.key), cls: String(d.cls || ""), namePrefix: d.namePrefix ?? null, info,
+        handle: (info?.id && this._handles.get(info.id)) || null, state: "idle", message: ""
+      });
+    }
+    window.refreshDevicesPanel?.();
+    return this.known.length;
+  }
+
+  clearKnown() {
+    this.known = [];
+    window.refreshDevicesPanel?.();
+  }
+
+  forget(name) {
+    const before = this.known.length;
+    this.known = this.known.filter(k => k.name !== name || k.state === "connecting");
+    window.refreshDevicesPanel?.();
+    return this.known.length < before;
+  }
+
+  /** The Bluetooth device of a greyed-out entry without the picker: this session's object, else
+   *  navigator.bluetooth.getDevices() (Chrome flag "new permissions backend"), else null. */
+  async _findBleDevice(entry) {
+    if (entry.handle) return entry.handle;
+    const id = entry.info?.id;
+    if (!id) return null;
+    if (this._handles.has(id)) return this._handles.get(id);
+    if (typeof navigator.bluetooth?.getDevices !== "function") return null;
+    try {
+      const found = (await navigator.bluetooth.getDevices()).find(d => d.id === id);
+      if (found) this._handles.set(id, found);
+      return found || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** Chrome's picker, filtered to the saved Bluetooth name(s): needs a click (user gesture). */
+  _pickBleDevice(entry, rc) {
+    const names = [...new Set([entry.info?.hubName, entry.info?.bleName].filter(Boolean))];
+    const base = rc.filters?.length ? rc.filters : [{}];
+    const filters = names.length ? names.flatMap(n => base.map(f => ({ ...f, name: n }))) : base;
+    return navigator.bluetooth.requestDevice({ filters, optionalServices: rc.optionalServices || [] });
+  }
+
+  /**
+   * Connects a greyed-out device again, with its saved name. allowPicker: a click started it, so a picker
+   * may open (Connect button); false for "Connect all" (only devices that need no picker).
+   * Never throws: returns { ok, needsPicker, message }.
+   */
+  async reconnect(name, { allowPicker = false, timeoutMs = 20000 } = {}) {
+    const entry = this.known.find(k => k.name === name);
+    if (!entry) return { ok: false, message: "not in the list" };
+    const connectByKey = window.connectByKey;
+    if (typeof connectByKey !== "function") return { ok: false, message: "app not ready" };
+    const rc = DRIVER_CLASSES[entry.cls]?.reconnect || null;
+    const set = (state, message) => {
+      entry.state = state;
+      entry.message = message;
+      window.refreshDevicesPanel?.();
+    };
+
+    set("connecting", "connecting...");
+    try {
+      let connect;   // options for the driver's connect(); undefined = the driver opens its own picker
+      if (rc?.transport === "ble") {
+        const device = await this._findBleDevice(entry);
+        if (device) {
+          if (device !== entry.handle && !(await waitForAdvertisement(device, 8000))) {
+            throw new Error("not found: is it switched on and in range?");
+          }
+          connect = { device };
+        } else if (allowPicker) {
+          connect = { device: await this._pickBleDevice(entry, rc) };
+        }
+      }
+      if (!connect && !allowPicker) {
+        set("idle", "click Connect to choose it");
+        return { ok: false, needsPicker: true, message: entry.message };
+      }
+
+      this.lastConnectError = null;
+      const handle = connect?.device;
+      const dev = await settleWithTimeout(
+        Promise.resolve().then(() => connectByKey(entry.key, { name, connect })),
+        timeoutMs,
+        () => { try { handle?.gatt?.disconnect(); } catch (_) {} }   // cancels a pending BLE connect
+      );
+      if (!dev) throw this.lastConnectError || new Error("cancelled or not responding");
+      if (dev.name !== name) window.logStatus?.(`${name}: the name was taken, connected as ${dev.name}`);
+      if (handle && entry.info?.id) this._handles.set(entry.info.id, handle);
+      window.refreshDevicesPanel?.();
+      return { ok: true };
+
+    } catch (err) {
+      const text = String(err?.message || err);
+      const cancelled = err?.name === "NotFoundError" || /cancel/i.test(text);
+      const short = cancelled ? "cancelled" : (text.length > 70 ? text.slice(0, 67) + "..." : text);
+      if (this.known.includes(entry)) set(cancelled ? "idle" : "error", cancelled ? "not connected" : short);
+      if (!cancelled) window.logStatus?.(`${name}: not connected: ${text}`);
+      return { ok: false, message: text };
     }
   }
 
@@ -647,8 +926,11 @@ export class DeviceManager {
         }
       }
 
+      const lostName = dev.name;
       dev.forceDisconnect();
       this._removeDevice(dev);
+      const lost = this.known.find(k => k.name === lostName);
+      if (lost) lost.message = "connection lost";
       
       window.refreshDevicesPanel?.();
     }

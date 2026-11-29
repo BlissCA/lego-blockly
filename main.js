@@ -690,27 +690,59 @@ window.logStatus = logStatus;
 
 // Name of the device selected in the list (kept by name across redraws)
 let selectedDeviceName = null;
+// A connect is running. One at a time: the Device Manager gives the saved name to the device being connected.
+let deviceConnectBusy = false;
 
-function updateDisconnectOneBtn() {
-  const btn = document.getElementById("disconnectOneBtn");
-  if (!btn) return;
-  btn.disabled = !selectedDeviceName;
-  btn.title = selectedDeviceName
-    ? `Disconnect ${selectedDeviceName}`
-    : "Select a device in the list first";
+function setDeviceConnectBusy(busy) {
+  deviceConnectBusy = busy;
+  const top = document.getElementById("connectDeviceBtn");
+  if (top) top.disabled = busy;
+  updateDeviceButtons();
+}
+
+// Rows of the Devices list: the connected devices, then the known ones that are not connected
+// (disconnected or lost in this session, or saved in the loaded project), greyed out
+function deviceRows() {
+  const dm = window.deviceManager;
+  if (!dm) return [];
+  return [
+    ...dm.devices.map(dev => ({
+      name: dev.name, connected: true, state: "connected", text: `${dev.name} – ${dev.status || "OK"}`
+    })),
+    ...(dm.known || []).map(k => ({
+      name: k.name, connected: false, state: k.state || "idle", text: `${k.name} – ${k.message || "not connected"}`
+    }))
+  ];
+}
+
+function updateDeviceButtons(rows = deviceRows()) {
+  const sel = rows.find(r => r.name === selectedDeviceName);
+  const set = (id, enabled, title) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.disabled = !enabled;
+    btn.title = title;
+  };
+  set("connectOneBtn", !!sel && !sel.connected && !deviceConnectBusy,
+    sel && !sel.connected ? `Connect ${sel.name} again` : "Select a greyed-out (not connected) device first");
+  set("disconnectOneBtn", !!sel && sel.connected,
+    sel?.connected ? `Disconnect ${sel.name}` : "Select a connected device first");
+  const waiting = rows.filter(r => !r.connected).length;
+  set("connectAllBtn", waiting > 0 && !deviceConnectBusy,
+    waiting ? `Connect the ${waiting} greyed-out device(s), one after another` : "No device to connect");
 }
 
 function refreshDevicesPanel() {
   const listEl = document.getElementById("devicesList");
-  const dm = window.deviceManager;
+  const rows = deviceRows();
 
   // Forget a selection whose device is gone
-  if (selectedDeviceName && !dm?.devices.some(d => d.name === selectedDeviceName)) {
+  if (selectedDeviceName && !rows.some(r => r.name === selectedDeviceName)) {
     selectedDeviceName = null;
   }
-  updateDisconnectOneBtn();
+  updateDeviceButtons(rows);
 
-  if (!dm || dm.devices.length === 0) {
+  if (rows.length === 0) {
     if (listEl.dataset.names !== "") {
       listEl.textContent = "No devices connected.";
       listEl.dataset.names = "";
@@ -721,35 +753,86 @@ function refreshDevicesPanel() {
   // Some drivers (Interface A / B) call this for every serial packet: rebuild the rows only when
   // the device list changes, otherwise update them in place. Replacing the row under the mouse
   // between mouse down and mouse up cancels the click, so the rows could not be selected.
-  const names = dm.devices.map(d => d.name).join("\n");
+  const names = rows.map(r => r.name).join("\n");
   if (listEl.dataset.names !== names) {
     listEl.dataset.names = names;
     listEl.innerHTML = "";
-    dm.devices.forEach(dev => {
+    rows.forEach(r => {
       const div = document.createElement("div");
       div.className = "deviceRow";
-      div.dataset.name = dev.name;
-      div.title = "Click to select, click again to unselect";
+      div.dataset.name = r.name;
       listEl.appendChild(div);
     });
   }
 
-  dm.devices.forEach((dev, i) => {
+  rows.forEach((r, i) => {
     const div = listEl.children[i];
-    const text = `${dev.name} – ${dev.status || "OK"}`;
-    if (div.textContent !== text) div.textContent = text;
-    div.classList.toggle("selected", dev.name === selectedDeviceName);
+    if (div.textContent !== r.text) div.textContent = r.text;
+    div.classList.toggle("selected", r.name === selectedDeviceName);
+    div.classList.toggle("known", !r.connected);
+    div.classList.toggle("connecting", r.state === "connecting");
+    div.classList.toggle("error", r.state === "error");
+    const title = r.connected
+      ? "Click to select, click again to unselect"
+      : "Not connected: select it and click Connect (right-click or Delete: remove it from the list)";
+    if (div.title !== title) div.title = title;
   });
 }
 
 // One click handler for the list (the rows are recreated when devices come and go)
-document.getElementById("devicesList").addEventListener("click", (e) => {
+const devicesListEl = document.getElementById("devicesList");
+devicesListEl.addEventListener("click", (e) => {
   const row = e.target.closest?.(".deviceRow");
   if (!row) return;
   const name = row.dataset.name;
   selectedDeviceName = (selectedDeviceName === name) ? null : name;
   refreshDevicesPanel();
 });
+
+// Double click on a greyed-out device = Connect
+devicesListEl.addEventListener("dblclick", (e) => {
+  const row = e.target.closest?.(".deviceRow.known");
+  if (!row || deviceConnectBusy) return;
+  selectedDeviceName = row.dataset.name;
+  connectSelectedDevice();
+});
+
+// Remove a greyed-out device from the list: right-click, or Delete with the list focused
+async function forgetKnownDevice(name) {
+  const k = window.deviceManager?.known?.find(e => e.name === name);
+  if (!k || k.state === "connecting") return;
+  const ok = await openConfirmDialog(`Remove ${name} from the Devices list? (it is not connected; Save keeps the list)`);
+  if (ok && window.deviceManager.forget(name)) logStatus(`${name} removed from the Devices list`);
+}
+
+devicesListEl.addEventListener("contextmenu", (e) => {
+  const row = e.target.closest?.(".deviceRow.known");
+  if (!row) return;
+  e.preventDefault();
+  selectedDeviceName = row.dataset.name;
+  refreshDevicesPanel();
+  forgetKnownDevice(row.dataset.name);
+});
+
+devicesListEl.addEventListener("keydown", (e) => {
+  if ((e.key === "Delete" || e.key === "Backspace") && selectedDeviceName) {
+    e.preventDefault();
+    forgetKnownDevice(selectedDeviceName);
+  }
+});
+
+// Connect the selected greyed-out device again (its saved name and connection data; a picker may open)
+async function connectSelectedDevice() {
+  const name = selectedDeviceName;
+  if (!name || deviceConnectBusy || window.deviceManager.isConnected(name)) return;
+  setDeviceConnectBusy(true);
+  try {
+    await window.deviceManager.reconnect(name, { allowPicker: true });
+  } finally {
+    setDeviceConnectBusy(false);
+    refreshDevicesPanel();
+  }
+}
 
 window.refreshDevicesPanel = refreshDevicesPanel;
 
@@ -1250,8 +1333,22 @@ document.getElementById("stopBtn").onclick = async () => {
 
 
 // ---------------- CONNECT DEVICES ----------------
-document.getElementById("connectDeviceBtn").onclick = async () => {
-  const sel = document.getElementById("deviceSelect").value;
+// Connects a device of the family "sel" (value of the connect dropdown). opts.name: the name to give it
+// (reconnecting a greyed-out device); opts.connect: options for the driver's connect() (e.g. { device }
+// to skip its picker). Returns the device, or null (cancelled / failed: deviceManager.lastConnectError).
+async function connectByKey(sel, opts = {}) {
+  const dm = window.deviceManager;
+  const ctx = { key: sel, name: opts.name || null, connect: opts.connect };
+  dm.connectContext = ctx;
+  try {
+    return await connectBySwitch(sel);
+  } finally {
+    if (dm.connectContext === ctx) dm.connectContext = null;
+  }
+}
+window.connectByKey = connectByKey;
+
+async function connectBySwitch(sel) {
   let dev = null;
 
   switch (sel) {
@@ -1352,13 +1449,21 @@ document.getElementById("connectDeviceBtn").onclick = async () => {
     default:
       console.warn("Unknown device type:", sel);
   }
-  if (dev) {
-    // Success is already logged by deviceManager._addDevice()
-    // So we don't log anything here.
-  } else {
-    // User cancelled OR handshake failed
-    logStatus("Connection cancelled or device not responding.");
+  return dev;
+}
+
+document.getElementById("connectDeviceBtn").onclick = async () => {
+  if (deviceConnectBusy) return;
+  const sel = document.getElementById("deviceSelect").value;
+  let dev = null;
+  setDeviceConnectBusy(true);
+  try {
+    dev = await connectByKey(sel);
+  } finally {
+    setDeviceConnectBusy(false);
   }
+  // Success is already logged by the Device Manager / the driver
+  if (!dev) logStatus("Connection cancelled or device not responding.");   // user cancelled OR handshake failed
 
   refreshDevicesPanel();
 };
@@ -1388,15 +1493,53 @@ document.getElementById("disconnectOneBtn").onclick = async () => {
   } catch (err) {
     logStatus(`Disconnect error (${name}): ${err?.message || err}`);
   }
-  if (selectedDeviceName === name) selectedDeviceName = null;
-  refreshDevicesPanel();
+  refreshDevicesPanel();   // the device stays selected, greyed out: Connect connects it again
+};
+
+// ---------------- CONNECT SELECTED / ALL GREYED-OUT DEVICES ----------------
+
+document.getElementById("connectOneBtn").onclick = () => connectSelectedDevice();
+
+// One device after the other. Only the devices that need no picker: Chrome opens one picker per click,
+// the others stay greyed out with "click Connect to choose it".
+document.getElementById("connectAllBtn").onclick = async () => {
+  const dm = window.deviceManager;
+  if (deviceConnectBusy || !dm.known.length) return;
+  const names = dm.known.map(k => k.name);
+  let ok = 0, picker = 0, failed = 0;
+  setDeviceConnectBusy(true);
+  try {
+    logStatus(`Connect all: ${names.length} device(s)...`);
+    for (const name of names) {
+      if (dm.isConnected(name) || !dm.known.some(k => k.name === name)) continue;
+      const r = await dm.reconnect(name, { allowPicker: false });
+      if (r.ok) ok++;
+      else if (r.needsPicker) picker++;
+      else failed++;
+    }
+  } finally {
+    setDeviceConnectBusy(false);
+    refreshDevicesPanel();
+  }
+  logStatus(`Connect all: ${ok} connected` +
+    (picker ? `, ${picker} to choose in the picker (select it, click Connect)` : "") +
+    (failed ? `, ${failed} failed` : ""));
 };
 
 // ---------------- SAVE PROJECT ----------------
 
-document.getElementById("saveBtn").onclick = async () => {
+// The Blockly workspace + "legoDevices": the connection data of the connected and greyed-out devices,
+// so Load can show them greyed out and Connect / Connect all can connect them again (Blockly ignores
+// this extra key when it loads the file).
+function projectJson() {
   const json = Blockly.serialization.workspaces.save(Blockly.getMainWorkspace());
-  const text = JSON.stringify(json, null, 2);
+  const devices = window.deviceManager?.exportDevices?.() || [];
+  if (devices.length) json.legoDevices = { version: 1, devices };
+  return json;
+}
+
+document.getElementById("saveBtn").onclick = async () => {
+  const text = JSON.stringify(projectJson(), null, 2);
 
   if (currentProjectFileHandle) {
     isDirty = false;
@@ -1421,8 +1564,7 @@ document.getElementById("saveBtn").onclick = async () => {
 
 // ---------------- SAVE AS PROJECT ----------------
 async function saveProjectAs() {
-  const json = Blockly.serialization.workspaces.save(Blockly.getMainWorkspace());
-  const text = JSON.stringify(json, null, 2);
+  const text = JSON.stringify(projectJson(), null, 2);
 
   const handle = await window.showSaveFilePicker({
   //  id: currentProjectName,
@@ -1486,6 +1628,10 @@ document.getElementById("loadBtn").onclick = async () => {
   } finally {
     Blockly.Events.enable();
   }
+
+  // Its devices that are not connected: greyed out in the Devices list (Connect / Connect all)
+  const waiting = window.deviceManager.importDevices(json.legoDevices?.devices);
+  if (waiting) logStatus(`${waiting} device(s) of this project not connected: select one and click Connect, or Connect all`);
 
 
   currentProjectFileHandle = handle;
@@ -1552,6 +1698,8 @@ document.getElementById("newProjectBtn").onclick = async () => {
   // Update UI
   isDirty = false;
   updateProjectNameField();
+
+  window.deviceManager.clearKnown();   // greyed-out devices belonged to the previous project
 
   logStatus("New project created.");
 };

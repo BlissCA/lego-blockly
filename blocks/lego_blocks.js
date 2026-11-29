@@ -785,13 +785,13 @@ function deviceOptions(field, list, emptyLabel) {
 
 // All devices (if you still need it somewhere)
 function getDeviceDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   return deviceOptions(this, devices, 'No devices');
 }
 
 // Only LEGO Interface A devices
 function getLegoADropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.name.startsWith("LegoA"));
 
   return deviceOptions(this, list, 'No Lego A');
@@ -799,7 +799,7 @@ function getLegoADropdown() {
 
 // Only LEGO Interface B devices
 function getLegoBDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.name.startsWith("LegoB"));
 
   return deviceOptions(this, list, 'No Lego B');
@@ -807,7 +807,7 @@ function getLegoBDropdown() {
 
 // RCX (Serial or USB) devices with RCX Bricks Detected
 function getRcxDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
 
   // Accept "Rcx" and "CM" prefixes, but exclude "RcxTw"
   const list = devices.filter(d =>
@@ -820,7 +820,7 @@ function getRcxDropdown() {
 
 // RCX (Serial or USB) devices
 function getRcxTwDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
 
   // Accept both "Rcx" and "RcxTw" prefixes
   const list = devices.filter(d =>
@@ -833,7 +833,7 @@ function getRcxTwDropdown() {
 
 // CyberMaster devices
 function getCMDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
 
   // Accept both "Rcx" and "CM" prefixes
   const list = devices.filter(d => d.name.startsWith("CM"));
@@ -843,7 +843,7 @@ function getCMDropdown() {
 
 // NXT devices
 function getNxtDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.name.startsWith("Nxt"));
 
   return deviceOptions(this, list, 'No NXT');
@@ -851,7 +851,7 @@ function getNxtDropdown() {
 
 // Only WeDo 1.0 devices
 function getWedo1Dropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.name.startsWith("WD1_"));
 
   return deviceOptions(this, list, 'No WeDo 1.0');
@@ -859,7 +859,7 @@ function getWedo1Dropdown() {
 
 // Only VLL devices
 function getVLLDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.name.startsWith("VLL"));
 
   return deviceOptions(this, list, 'No VLL');
@@ -867,7 +867,7 @@ function getVLLDropdown() {
 
 // Only LEGO LPF2 devices
 function getLPF2Dropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.constructor.name === "LegoLPF2");
 
   return deviceOptions(this, list, 'No LPF2');
@@ -875,7 +875,7 @@ function getLPF2Dropdown() {
 
 // Only LEGO SPIKE (LegoSpike3) hubs
 function getSpike3Dropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.constructor.name === "LegoSpike3");
 
   return deviceOptions(this, list, 'No SPIKE');
@@ -883,7 +883,7 @@ function getSpike3Dropdown() {
 
 // LPF2 Technic Move devices only
 function getTechnicMoveDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.namePrefix==="TechM");
 
   return deviceOptions(this, list, 'No Technic Move');
@@ -891,7 +891,7 @@ function getTechnicMoveDropdown() {
 
 // Only LEGO WeDo 2.0 devices
 function getWeDo2Dropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.constructor.name === "LegoWeDo2");
 
   return deviceOptions(this, list, 'No WeDo 2.0');
@@ -899,7 +899,7 @@ function getWeDo2Dropdown() {
 
 // Only LEGO Toy Pad devices
 function getTPadDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.constructor.name === "LegoToyPad");
 
   return deviceOptions(this, list, 'No ToyPad');
@@ -907,7 +907,7 @@ function getTPadDropdown() {
 
 // Only SBrick devices
 function getSBrickDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.constructor.name === "SBrick");
 
   return deviceOptions(this, list, 'No SBrick');
@@ -915,7 +915,7 @@ function getSBrickDropdown() {
 
 // Only LEGO PF IR devices
 function getLegoPFIRDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.name.startsWith("PFIR"));
 
   return deviceOptions(this, list, 'No Lego PF IR');
@@ -923,7 +923,7 @@ function getLegoPFIRDropdown() {
 
 // Only Circuit Cubes ESP32 devices
 function getCCubesESP32Dropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.name.startsWith("Cubesp"));
 
   return deviceOptions(this, list, 'No Cube');
@@ -931,7 +931,7 @@ function getCCubesESP32Dropdown() {
 
 // Only ESP32io boards
 function getESP32ioDropdown() {
-  const devices = window.deviceManager?.devices || [];
+  const devices = window.deviceManager?.listedDevices?.() || [];
   const list = devices.filter(d => d.constructor.name === "ESP32io");
 
   return deviceOptions(this, list, 'No ESP32io');
@@ -941,7 +941,7 @@ function getESP32ioDropdown() {
 // the device names the program's blocks use, the block's own name, and "other name..." to type any name.
 const DEVICE_OTHER = "__OTHER__";
 function getAnyDeviceDropdown() {
-  const names = new Set((window.deviceManager?.devices || []).map(d => d.name));
+  const names = new Set((window.deviceManager?.listedDevices?.() || []).map(d => d.name));
   const workspaces = new Set([this?.getSourceBlock?.()?.workspace, Blockly.getMainWorkspace?.()]);
   for (const ws of workspaces) {
     for (const b of ws?.getAllBlocks?.(false) || []) {

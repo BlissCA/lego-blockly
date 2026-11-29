@@ -108,6 +108,50 @@ body {
   outline: 1px solid #7aa7e6;
 }
 
+/* State dot: green = connected, grey = not connected, orange = connecting, red = failed */
+#devicesList .deviceRow::before {
+  content: "\25CF";
+  color: #2e9e45;
+  margin-right: 5px;
+}
+
+#devicesList .deviceRow.known {
+  color: #8a8a8a;
+  font-style: italic;
+}
+
+#devicesList .deviceRow.known::before {
+  content: "\25CB";
+  color: #9a9a9a;
+}
+
+#devicesList .deviceRow.connecting::before {
+  content: "\25CF";
+  color: #e0a000;
+  animation: deviceBlink 0.8s steps(2, start) infinite;
+}
+
+#devicesList .deviceRow.error {
+  color: #b54a4a;
+}
+
+#devicesList .deviceRow.error::before {
+  content: "\25CF";
+  color: #d03030;
+}
+
+@keyframes deviceBlink {
+  to { visibility: hidden; }
+}
+
+#devicesList:focus {
+  outline: none;
+}
+
+#devicesActions button {
+  margin-left: 2px;
+}
+
 #devicesActions {
   margin-top: 4px;
   text-align: right;

@@ -140,9 +140,11 @@
     <aside id="right-panel">
       <button id="panelToggle" type="button" title="Hide the Devices / Status panel" aria-expanded="true">&#9654;</button>
       <h2>Devices</h2>
-      <div id="devicesList"></div>
+      <div id="devicesList" tabindex="0"></div>
       <div id="devicesActions">
-        <button id="disconnectOneBtn" type="button" disabled title="Select a device in the list first">Disconnect</button>
+        <button id="connectOneBtn" type="button" disabled title="Select a greyed-out (not connected) device first">Connect</button>
+        <button id="disconnectOneBtn" type="button" disabled title="Select a connected device first">Disconnect</button>
+        <button id="connectAllBtn" type="button" disabled title="No device to connect">Connect all</button>
       </div>
 
       <div id="statusHeader">

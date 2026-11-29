@@ -1216,6 +1216,13 @@ export const LPF2_DEVICE_PROFILES = {
 
 
 export class LegoLPF2 {
+	// Devices panel reconnection: how the Device Manager finds a saved hub again (deviceManager.reconnect)
+	static reconnect = {
+		transport: "ble",
+		filters: [{ services: [LPF2_SERVICE_UUID] }],
+		optionalServices: [LPF2_SERVICE_UUID]
+	};
+
   constructor(name, manager) {
     this.name = name || null;
     this.manager = manager;
@@ -1416,6 +1423,15 @@ export class LegoLPF2 {
 	}
 
 
+	/** Connection data saved with the project (Devices panel reconnection); handle = this session's object. */
+	getConnectionInfo() {
+		if (!this.device) return null;
+		return {
+			info: { transport: "ble", id: this.device.id, bleName: this.device.name || null, hubName: this.hubName || null },
+			handle: this.device
+		};
+	}
+
 	// ---------------- Connect ----------------
 
 	/**
@@ -1454,12 +1470,13 @@ export class LegoLPF2 {
 		throw lastErr || new Error("Could not subscribe to LPF2 notifications");
 	}
 
-	async connect() {
-		this.setStatus("connecting", "Requesting LPF2 hub...");
+	async connect(opts = {}) {
+		this.setStatus("connecting", opts?.device ? "Reconnecting LPF2 hub..." : "Requesting LPF2 hub...");
 		this.log("Connecting to LPF2 hub...");
 
-		let device;
-		try {
+		// opts.device: the hub's BluetoothDevice when the Device Manager reconnects a saved hub (no picker)
+		let device = opts?.device || null;
+		if (!device) try {
 			device = await navigator.bluetooth.requestDevice({
 				filters: [
 					{ services: ["00001623-1212-efde-1623-785feabcd123"] } // LPF2 hubs only
@@ -2219,6 +2236,8 @@ export class LegoLPF2 {
       this.name = null;
     }
 
+    // A new driver object may reuse this BluetoothDevice (reconnect): stop listening to it
+    if (this._onGattDisc) this.device?.removeEventListener?.("gattserverdisconnected", this._onGattDisc);
     this.device = null;
     this.server = null;
     this.service = null;
@@ -2252,6 +2271,8 @@ export class LegoLPF2 {
       this.name = null;
     }
 
+    // A new driver object may reuse this BluetoothDevice (reconnect): stop listening to it
+    if (this._onGattDisc) this.device?.removeEventListener?.("gattserverdisconnected", this._onGattDisc);
     this.device = null;
     this.server = null;
     this.service = null;
