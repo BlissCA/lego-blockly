@@ -497,6 +497,74 @@ uint32_t softCycleStartTime  = 0;
 bool     softPwmActive       = false;
 const uint32_t SOFTPWM_MAX_CYCLE_US = 80000;  // 80 ms window
 
+// One TC Logo output byte: soft-PWM accumulation or immediate ON/OFF (sets forceUpdate when outputs change)
+void legacyApplyByte(uint8_t inboundByte, uint32_t now, bool &forceUpdate) {
+  legacyOutputByte = inboundByte & 0x3F;
+
+  // Start a new SoftPWM cycle if needed
+  if (softSampleCount == 0) {
+    softCycleStartTime = now;
+    for (int i = 0; i < 6; i++) softOnCount[i] = 0;
+  }
+
+  // If the window expired -> NOT TCLOGO
+  if ((now - softCycleStartTime) >= SOFTPWM_MAX_CYCLE_US) {
+
+    // Reset SoftPWM
+    softSampleCount = 0;
+    softPwmActive   = false;
+
+    // Immediate ON/OFF fallback
+    for (int i = 0; i < 6; i++) {
+      uint8_t val = (legacyOutputByte & (1 << i)) ? 255 : 0;
+      writePWM(i, val);
+    }
+
+    forceUpdate = true;
+    lastApplyUs = now;
+  }
+  else {
+    // Accumulate SoftPWM samples
+    for (int i = 0; i < 6; i++) {
+      if (legacyOutputByte & (1 << i)) {
+        softOnCount[i]++;
+      }
+    }
+    softSampleCount++;
+
+    // If we have 8 samples within the window -> TCLOGO SoftPWM
+    if (softSampleCount == 8) {
+
+      for (int i = 0; i < 6; i++) {
+        float duty = (float)softOnCount[i] / 8.0f;
+        uint8_t pwm = (uint8_t)(duty * 255.0f);
+        writePWM(i, pwm);
+      }
+
+      softSampleCount = 0;
+      softPwmActive   = true;
+      forceUpdate     = true;
+      lastApplyUs     = now;
+    }
+    else if (!softPwmActive) {
+      // Not enough samples yet -> fallback ON/OFF
+      for (int i = 0; i < 6; i++) {
+        uint8_t val = (legacyOutputByte & (1 << i)) ? 255 : 0;
+        writePWM(i, val);
+      }
+
+      forceUpdate = true;
+      lastApplyUs = now;
+    }
+  }
+}
+
+// Bytes that may be the start of the Blockly handshake ("###Do y") are held back, not applied as output
+// patterns: '#' = 0x23 switched outputs 0, 1 and 5 on for a moment at every Blockly connection. They are applied
+// in order as soon as a byte does not fit the handshake (TC Logo patterns that happen to be '#'), or after 100 ms.
+uint8_t hsHeld[7];
+uint32_t hsHeldUs = 0;
+
 void loopLegacy(Stream &port) {
   uint8_t currentInputs = 0x00;
   if (digitalRead(IN_PINS[0]) == HIGH) currentInputs |= 0x40;
@@ -504,19 +572,18 @@ void loopLegacy(Stream &port) {
 
   bool forceUpdate = false;
 
-  // -------------------------------
-  // SOFTPWM + LEGACY BIT-BANG LOGIC
-  // -------------------------------
-  if (port.available() > 0) {
+  if (hs_idx > 0 && (uint32_t)(micros() - hsHeldUs) > 100000) {   // no handshake after all: apply the held bytes
+    for (uint8_t k = 0; k < hs_idx; k++) legacyApplyByte(hsHeld[k], micros(), forceUpdate);
+    hs_idx = 0;
+  }
 
+  if (port.available() > 0) {
     uint32_t now = micros();
     uint8_t inboundByte = (uint8_t)port.read();
-    legacyOutputByte = inboundByte & 0x3F;
 
-    // Handshake detection
-    if (inboundByte == HS[hs_idx]) {
-      hs_idx++;
-
+    if (inboundByte == (uint8_t)HS[hs_idx]) {
+      if (hs_idx == 0) hsHeldUs = now;
+      hsHeld[hs_idx++] = inboundByte;
       if (hs_idx == 7) {
         // Matched first 7 bytes of handshake -> Switch to Blockly mode
         currentMode = MODE_BLOCKLY;
@@ -527,71 +594,15 @@ void loopLegacy(Stream &port) {
         waitForHandshakePartial(port, 7);
         lastPacketTime  = micros();
         lastCommandTime = millis();
-
-        // Reset index
         hs_idx = 0;
         return;
       }
     } else {
-      // Mismatch -> reset handshake index
+      // Not the handshake: apply the held bytes, then this one (or hold it if it starts a new handshake)
+      for (uint8_t k = 0; k < hs_idx; k++) legacyApplyByte(hsHeld[k], now, forceUpdate);
       hs_idx = 0;
-    }
-
-    // Start a new SoftPWM cycle if needed
-    if (softSampleCount == 0) {
-      softCycleStartTime = now;
-      for (int i = 0; i < 6; i++) softOnCount[i] = 0;
-    }
-
-    // If the window expired -> NOT TCLOGO
-    if ((now - softCycleStartTime) >= SOFTPWM_MAX_CYCLE_US) {
-
-      // Reset SoftPWM
-      softSampleCount = 0;
-      softPwmActive   = false;
-
-      // Immediate ON/OFF fallback
-      for (int i = 0; i < 6; i++) {
-        uint8_t val = (legacyOutputByte & (1 << i)) ? 255 : 0;
-        writePWM(i, val);
-      }
-
-      forceUpdate = true;
-      lastApplyUs = now;
-    }
-    else {
-      // Accumulate SoftPWM samples
-      for (int i = 0; i < 6; i++) {
-        if (legacyOutputByte & (1 << i)) {
-          softOnCount[i]++;
-        }
-      }
-      softSampleCount++;
-
-      // If we have 8 samples within the window -> TCLOGO SoftPWM
-      if (softSampleCount == 8) {
-
-        for (int i = 0; i < 6; i++) {
-          float duty = (float)softOnCount[i] / 8.0f;
-          uint8_t pwm = (uint8_t)(duty * 255.0f);
-          writePWM(i, pwm);
-        }
-
-        softSampleCount = 0;
-        softPwmActive   = true;
-        forceUpdate     = true;
-        lastApplyUs     = now;
-      }
-      else if (!softPwmActive) {
-        // Not enough samples yet -> fallback ON/OFF
-        for (int i = 0; i < 6; i++) {
-          uint8_t val = (legacyOutputByte & (1 << i)) ? 255 : 0;
-          writePWM(i, val);
-        }
-
-        forceUpdate = true;
-        lastApplyUs = now;
-      }
+      if (inboundByte == (uint8_t)HS[0]) { hsHeldUs = now; hsHeld[hs_idx++] = inboundByte; }
+      else legacyApplyByte(inboundByte, now, forceUpdate);
     }
   }
 
@@ -634,6 +645,7 @@ void resetOutputs() {
   }
   connected   = false;
   currentMode = MODE_NONE;
+  hs_idx      = 0;   // drop held handshake bytes (never applied to the outputs)
 }
 
 // ---------------- Board ID (LEGO Blockly reconnection) ----------------
