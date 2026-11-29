@@ -23,6 +23,14 @@
 
 Stream* activeSerial = nullptr;
 char boardId[7] = "";   // board ID, see initBoardId()
+
+// Keep-alive standby: no byte from the app for KEEPALIVE_TIMEOUT_MS -> outputs off, but the gateway stays in
+// Blockly mode and keeps sending status packets (bit 7 of byte 8 = standby), so the app can restore its outputs
+// when the link comes back (a Bluetooth link can stall for a few seconds while Windows connects another board).
+// Going back to legacy mode here made the app's next keep-alive byte (0x02) switch output 1 on.
+bool standby = false;
+uint8_t blocklyHsIdx = 0;   // a new handshake while in Blockly mode (page reloaded, port reopened without reset)
+
 BluetoothSerial SerialBT;
 
 // ---------------- Pin mapping ----------------
@@ -343,6 +351,20 @@ void handleCommands(Stream &port) {
 
     uint8_t cmd = (uint8_t)port.read();
     lastCommandTime = millis();
+    standby = false;   // any byte from the app ends the standby
+    // A handshake while already in Blockly mode: answer it (its bytes are never command bytes)
+    if (cmd == (uint8_t)HANDSHAKE_JS[blocklyHsIdx]) {
+      if (++blocklyHsIdx >= strlen(HANDSHAKE_JS)) {
+        blocklyHsIdx = 0;
+        for (uint8_t i = 0; i < 6; i++) { pwmValues[i] = 0; writePWM(i, 0); }
+        port.print("ID="); port.print(boardId); port.print(";");
+        port.print(HANDSHAKE_ARD);
+        port.flush();
+      }
+      continue;
+    }
+    blocklyHsIdx = (cmd == (uint8_t)HANDSHAKE_JS[0]) ? 1 : 0;
+
 
     if (cmd == 0x02) {
       return;
@@ -439,6 +461,8 @@ void sendStatusPacket(Stream &port) {
     buf[8 + i] = (state) | (rate << 1);
     edgeCount[i] = 0;
   }
+
+  if (standby) buf[8] |= 0x80;   // standby flag (older drivers ignore bit 7)
 
   uint16_t sum = 0;
   for (uint8_t i = 0; i < 10; i++) sum += buf[i];
@@ -704,9 +728,9 @@ void loop() {
 
     handleCommands(*activeSerial);
 
-    if ((millis() - lastCommandTime) > KEEPALIVE_TIMEOUT_MS) {
-      resetOutputs();
-      return;
+    if (!standby && (millis() - lastCommandTime) > KEEPALIVE_TIMEOUT_MS) {
+      for (uint8_t i = 0; i < 6; i++) { pwmValues[i] = 0; writePWM(i, 0); }
+      standby = true;   // stays in Blockly mode, see 'standby'
     }
 
     pollInputs();

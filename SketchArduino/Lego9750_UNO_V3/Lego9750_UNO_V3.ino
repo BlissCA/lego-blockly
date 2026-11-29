@@ -8,6 +8,14 @@
 
 char boardId[7] = "";   // board ID, see initBoardId()
 
+// Keep-alive standby: no byte from the app for KEEPALIVE_TIMEOUT_MS -> outputs off, but the gateway stays in
+// Blockly mode and keeps sending status packets (bit 7 of byte 8 = standby), so the app can restore its outputs
+// when the link comes back (a Bluetooth link can stall for a few seconds while Windows connects another board).
+// Going back to legacy mode here made the app's next keep-alive byte (0x02) switch output 1 on.
+bool standby = false;
+uint8_t blocklyHsIdx = 0;   // a new handshake while in Blockly mode (page reloaded, port reopened without reset)
+
+
 // ---------------- Pin mapping ----------------
 const uint8_t OUT_PINS[6]      = {3, 5, 6, 9, 10, 11};  // Outputs 0-5
 const uint8_t IN_PINS[2]       = {7, 8};                // Inputs 6-7
@@ -94,6 +102,20 @@ void handleCommands_Blockly() {
 
     uint8_t cmd = (uint8_t)Serial.read();
     lastCommandTime = millis(); // keep-alive refresh
+    standby = false;   // any byte from the app ends the standby
+    // A handshake while already in Blockly mode: answer it (its bytes are never command bytes)
+    if (cmd == (uint8_t)HANDSHAKE_JS[blocklyHsIdx]) {
+      if (++blocklyHsIdx >= strlen(HANDSHAKE_JS)) {
+        blocklyHsIdx = 0;
+        for (uint8_t i = 0; i < 6; i++) { pwmValues[i] = 0; analogWrite(OUT_PINS[i], 0); }
+        Serial.print("ID="); Serial.print(boardId); Serial.print(";");
+        Serial.print(HANDSHAKE_ARD);
+        Serial.flush();
+      }
+      continue;
+    }
+    blocklyHsIdx = (cmd == (uint8_t)HANDSHAKE_JS[0]) ? 1 : 0;
+
 
     // ---------------- KEEP ALIVE (0x02) ----------------
     if (cmd == 0x02) {
@@ -179,6 +201,8 @@ void sendStatusPacket_Blockly() {
   }
 
   // Checksum
+  if (standby) buf[8] |= 0x80;   // standby flag (older drivers ignore bit 7)
+
   uint16_t sum = 0;
   for (uint8_t i = 0; i < 10; i++) sum += buf[i];
   buf[10] = (uint8_t)(sum & 0xFF);
@@ -318,21 +342,9 @@ void loop() {
   if (currentMode == MODE_BLOCKLY) {
     handleCommands_Blockly();
 
-    // Check keep-alive timeout
-    if ((millis() - lastCommandTime) > KEEPALIVE_TIMEOUT_MS) {
-      // Reset outputs
-      for (uint8_t i = 0; i < 6; i++) {
-        pwmValues[i] = 0;
-        analogWrite(OUT_PINS[i], 0);
-      }
-
-      connected = false;
-
-      // Flush serial buffer
-      while (Serial.available()) Serial.read();
-
-      currentMode = MODE_NONE;
-      return;
+    if (!standby && (millis() - lastCommandTime) > KEEPALIVE_TIMEOUT_MS) {
+      for (uint8_t i = 0; i < 6; i++) { pwmValues[i] = 0; analogWrite(OUT_PINS[i], 0); }
+      standby = true;   // stays in Blockly mode, see 'standby'
     }
 
     // Poll inputs

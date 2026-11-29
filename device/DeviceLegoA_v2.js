@@ -371,6 +371,21 @@ export class LegoInterfaceA_v2 {
     this.lastPacketTime = performance.now();
     this.manager?.updateDeviceEntry?.(this);
 
+    // Bit 7 of byte 8: the gateway got no keep-alive for 3 s (the link stalled) and switched its outputs off.
+    // Send the outputs the program had set again (this also ends the standby); retried every second.
+    const standby = (packet[8] & 0x80) !== 0;
+    if (standby) {
+      const now = performance.now();
+      if (!this._standby) this.log("Gateway stopped its outputs (no keep-alive for 3 s: link stalled?). Restoring them.");
+      if (!this._standby || now - (this._standbyRetry || 0) > 1000) {
+        this._standbyRetry = now;
+        this._restoreOutputs();
+      }
+    } else if (this._standby) {
+      this.log("Gateway running again.");
+    }
+    this._standby = standby;
+
     if (window.debugLogPackets) {
       this.log(
         `Packet #${this.packetCount}: [${Array.from(packet)
@@ -409,12 +424,18 @@ export class LegoInterfaceA_v2 {
     }
   }
 
+  _restoreOutputs() {
+    const bytes = [...this.KEEP_ALIVE];
+    for (let p = 0; p <= 5; p++) if (this.portPwm[p]) bytes.push(0x90 | p, this.portPwm[p] & 0xFF);
+    this.writeBytes(new Uint8Array(bytes));
+  }
+
   startPacketMonitor() {
     this.lastPacketTime = performance.now();
     this.packetMonitor = setInterval(() => {
       const now = performance.now();
-      if (now - this.lastPacketTime > 3000) {
-        this.log("Packet timeout — device likely disconnected.");
+      if (now - this.lastPacketTime > 5000) {
+        this.log("Packet timeout (5 s) — device likely disconnected.");
         clearInterval(this.packetMonitor);
         this.packetMonitor = null;
         this.manager?.handleDeviceLost?.(this);
