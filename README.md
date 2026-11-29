@@ -19,7 +19,7 @@ Lego Blockly supports these devices:  *See also [LEGO_BLOCKLY_CONNECTIONS](LEGO_
 
 - **Lego Interface B**
 - **Lego Interface A** with an Arduino (Uno/Nano or ESP32(BT, ESP-WROOM-32, 30Pin prefered) sketch provided).
-- **Lego RCX / ControlMaster** (RCX with Serial or USB IR Tower).  Lego Blockly does not create RCX programs to upload into the brick.  Only for inter communication.  Most Practical use: Send recieve message.  Also support the RCX IR Remote Handset.
+- **Lego RCX / ControlMaster** (RCX with Serial or USB IR Tower(See Notes)).  Lego Blockly does not create RCX programs to upload into the brick.  Only for inter communication.  Most Practical use: Send recieve message.  Also support the RCX IR Remote Handset.
 - **Lego NXT** (BT or USB)
 - **VLL : Visual Light Link** for Code Pilot and MicroScout brick.  
 	- Using a USB-Serial FTDI adapter and a Led + Resistor connected to DTR Pin and GND (or +3.3V depending)
@@ -37,6 +37,7 @@ Technic Move Hub is supported somehow (Porshe GT4) but it is not perfect.  First
 - **Circuit Cubes Bluetooth Cube** (3 outputs).  To use the Cube in Lego Blockly, you must use an ESP32 Bridge.  Take the CCubesESP32BLEBridge_V2 sketch in the [folder SketchArduino](SketchArduino).  The Bridge support 2 Cubes!\
 You must know the MAC address of each Cubes.  There is a blockly block to help you find out the MAC of your cubes or you can use tools on your phone like "nRF Connect".\
 (You will also need to install the NimBLE-Arduino library by h2zero in Arduino IDE)
+- **ESP32io**.  Generic IO plateform using ESP32 and Bluetooth Low Energy (BLE) to add Non Lego Sensors and Motors (Using H-Bridges) etc.
 
 
 For some devices, you need access to serial ports:
