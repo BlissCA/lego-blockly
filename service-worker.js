@@ -86,9 +86,13 @@ self.addEventListener("fetch", event => {
     );
   }
 
-  // Normal network-first strategy
+  // Normal network-first strategy. The app's own files are revalidated with the server ("no-cache": a 304 when
+  // unchanged): a plain fetch could take main.js from the browser's HTTP cache (GitHub Pages keeps files 10 min)
+  // and run an old main.js with a new index.html ("Unknown device type: NXTUSB").
+  const sameOrigin = new URL(url).origin === self.location.origin;
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(event.request, sameOrigin && event.request.method === "GET" ? { cache: "no-cache" } : undefined)
+      .catch(() => caches.match(event.request))
   );
 });
 

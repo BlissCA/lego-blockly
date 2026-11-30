@@ -9,7 +9,7 @@ Hardware is reached through Web Bluetooth / Web Serial / WebUSB / WebSocket. Cla
 - `device/deviceManager.js`: `DeviceManager` (names like `Prefix1`, `getDeviceByName`, `connectXxx()` per driver, wake lock).
 - `device/DeviceXxx.js`: one driver class per hardware family.
 - `blocks/lego_blocks.js`, `generators/lego_generators.js`, `toolbox/toolbox.js`: block definitions, JavaScript generators, toolbox.
-- `service-worker.js` (asset list + network-first), `version.js` (bump `LEGO_BLOCKLY_VERSION` to force a cache refresh).
+- `service-worker.js` (asset list + network-first; same-origin GETs fetched with `cache: "no-cache"`: a plain fetch took an old main.js from the HTTP cache with a new index.html, "Unknown device type: NXTUSB"), `version.js` (bump `LEGO_BLOCKLY_VERSION` to force a cache refresh).
 - `SketchArduino/<Name>/<Name>.ino`: Arduino sketches for the ESP32 bridges / boards.
 - Docs: `README.md`, `LEGO_BLOCKLY_CONNECTIONS.md` (neither mentions SPIKE or ESP32io yet).
 
