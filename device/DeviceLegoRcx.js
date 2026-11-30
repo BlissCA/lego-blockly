@@ -640,6 +640,9 @@ export class LegoRcx {
     }
 
     this.writer = this.port.writable.getWriter();
+    this._isLost = false;
+    // USB-serial adapter unplugged (a tower on a built-in COM port gives no such event)
+    this.port.addEventListener?.("disconnect", this._onSerialDisc = () => this._lost("serial port removed"));
     this._startReaderLoop();
 
     // Direct tower-only connection requested for RCX only
@@ -745,6 +748,8 @@ export class LegoRcx {
         await this.usbDevice.selectConfiguration(1);
       }
       await this.usbDevice.claimInterface(0);
+      this._isLost = false;
+      navigator.usb.addEventListener?.("disconnect", this._onUsbDisc = e => { if (e.device === this.usbDevice) this._lost("USB tower unplugged"); });
 
       let inEndpoint = null;
       let outEndpoint = null;
@@ -856,6 +861,10 @@ export class LegoRcx {
             this._handleIncomingRawBytes(u8);
           }
         } catch (err) {
+          if (this.isReading && err?.name === "NotFoundError") {   // device gone
+            this._lost("USB tower unplugged");
+            break;
+          }
           if (this.isReading) {
             await new Promise((r) => setTimeout(r, 60));
           }
@@ -964,6 +973,10 @@ export class LegoRcx {
           }
           if (this.isReading) {
             console.warn(`[${this.devicePrefix}] Reader error:`, err);
+            if (err?.name === "NetworkError" || !this.port?.readable) {   // the port is gone
+              this._lost(err?.message || "serial port lost");
+              break;
+            }
           }
         } finally {
           try { this.reader.releaseLock(); } catch {}
@@ -1296,11 +1309,31 @@ export class LegoRcx {
     if (this.onPacketLogged) {
       this.onPacketLogged("tx", bytes);
     }
-    if (this.writer) {
-      await this.writer.write(bytes);
-    } else if (this.usbDevice) {
-      await this.usbDevice.transferOut(this._usbOutEpNum || 1, bytes);
+    try {
+      if (this.writer) {
+        await this.writer.write(bytes);
+      } else if (this.usbDevice) {
+        await this.usbDevice.transferOut(this._usbOutEpNum || 1, bytes);
+      }
+    } catch (err) {
+      if (err?.name === "NotFoundError" || err?.name === "NetworkError") this._lost(err.message || err.name);
+      throw err;
     }
+  }
+
+  // The tower is gone (unplugged): the Device Manager shows "connection lost" and stops a running program.
+  // A switched-off RCX brick is not a loss: the tower stays connected (Tower-Only mode).
+  _lost(why) {
+    if (this._isLost || !this.name) return;
+    this._isLost = true;
+    this.log(`Connection lost (${why}).`);
+    this.manager?.handleDeviceLost?.(this);
+  }
+
+  // Called by handleDeviceLost: closes everything, the Device Manager removes the device itself
+  async forceDisconnect() {
+    this._keepEntry = true;
+    try { await this.disconnect(); } finally { this._keepEntry = false; }
   }
 
   mkSerBuffWr(cmd) {
@@ -1506,6 +1539,9 @@ export class LegoRcx {
       this.pendingReply = null;
     }
 
+    if (this._onUsbDisc) { navigator.usb?.removeEventListener?.("disconnect", this._onUsbDisc); this._onUsbDisc = null; }
+    if (this.port && this._onSerialDisc) { this.port.removeEventListener?.("disconnect", this._onSerialDisc); this._onSerialDisc = null; }
+    try { await this.reader?.cancel(); } catch {}
     try { this.reader?.releaseLock(); } catch {}
     try { this.writer?.releaseLock(); } catch {}
     try { await this.port?.close(); } catch {}
@@ -1526,7 +1562,7 @@ export class LegoRcx {
       this.portState[p] = { mode: "off", power: 7 };
     }
 
-    if (this.name && this.manager && typeof this.manager._removeDevice === "function") {
+    if (this.name && !this._keepEntry && this.manager && typeof this.manager._removeDevice === "function") {
       this.manager._removeDevice(this);
       this.name = null;
     }

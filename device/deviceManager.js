@@ -525,11 +525,11 @@ export class DeviceManager {
   // Connect LEGO NXT
   // -------------------------
 
-  async connectNxt() {
+  async connectNxt(mode = {}) {
     const dev = new LegoNxt(this._takeWantedName(), this);
 
     try {
-      await dev.connect(this.connectContext?.connect);   // { port | usbDevice | hidDevice } when reconnecting a saved device
+      await dev.connect({ ...mode, ...(this.connectContext?.connect || {}) });   // { port | usbDevice | hidDevice } when reconnecting a saved device
       if (dev.status === "Connected") {
         this._addDevice(dev);
         return dev;

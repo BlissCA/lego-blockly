@@ -1399,7 +1399,11 @@ async function connectBySwitch(sel) {
       break;
 
     case "NXT":
-      dev = await window.deviceManager.connectNxt();   // your unified NXT class
+      dev = await window.deviceManager.connectNxt();   // Bluetooth COM port (cancel its picker: USB picker)
+      break;
+
+    case "NXTUSB":
+      dev = await window.deviceManager.connectNxt({ usb: true });   // WebUSB picker only
       break;
 
     case "WD1":

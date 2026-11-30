@@ -15,6 +15,7 @@ export class LegoNxt {
     this.status = "idle";
 
     this.queue = Promise.resolve();
+    this._rx = new Uint8Array(0);   // Bluetooth bytes not yet used
     this.queueActive = true;
 
     this.isBluetooth = false;
@@ -33,125 +34,137 @@ export class LegoNxt {
   }
 
 
-	// opts.port / opts.usbDevice: the saved NXT when the Device Manager reconnects (no picker)
-	async connect(opts = {}) {
-			this.log("Connecting to NXT...");
+  // opts.port / opts.usbDevice: the saved NXT when the Device Manager reconnects (no picker).
+  // opts.usb: "NXT USB" in the connect list (WebUSB picker only). Otherwise the serial picker (Bluetooth SPP COM
+  // port); cancelling it still opens the USB picker (Chrome may refuse that second picker after ~5 s).
+  async connect(opts = {}) {
+    this.log("Connecting to NXT...");
+    this._isLost = false;
+    this._rx = new Uint8Array(0);
 
-			// ---------------------------------------------------------
-			// STEP 1 — Try Bluetooth first (filtered)
-			// ---------------------------------------------------------
-			if (!opts?.usbDevice) try {
-					// Serial picker (unless reconnecting a saved port)
-					this.port = opts?.port || await navigator.serial.requestPort();
-					this.isBluetooth = true;
+    if (!opts?.usbDevice && !opts?.usb) {
+      try {
+        this.port = opts?.port || await navigator.serial.requestPort();
+        this.isBluetooth = true;
+        await this.port.open({ baudRate: 115200, dataBits: 8, stopBits: 1, parity: "none", bufferSize: 32 * 1024 });
+        this.writer = this.port.writable.getWriter();
+        this.reader = this.port.readable.getReader();
+        // a USB-serial adapter unplugged (a Bluetooth COM port has no such event: the keep-alive probe finds it)
+        this.port.addEventListener?.("disconnect", this._onSerialDisc = () => this._lost("port removed"));
 
-					// --- Open BT serial port ---
-					await this.port.open({
-							baudRate: 115200,
-							dataBits: 8,
-							stopBits: 1,
-							parity: "none",
-							bufferSize: 32 * 1024
-					});
+        const ok = await this.keepAlive();
+        if (!ok) {
+          this.log("NXT did not respond to KeepAlive (BT).");
+          window.logStatus("Nxt: Please power on the device and Reconnect.");
+          await this.disconnect();
+          return;
+        }
+        if (!this.name) this.name = this.manager._allocateName("Nxt");
+        this.log("Connected via Bluetooth.");
+        this.status = "Connected";
+        this._startMonitor();
+        return;
+      } catch (err) {
+        await this._closeTransport();
+        if (opts?.port) throw err;   // reconnecting over Bluetooth: no USB picker
+        this.log("Bluetooth port not chosen or failed: " + (err?.message || err));
+      }
+    }
 
-					this.writer = this.port.writable.getWriter();
-					this.reader = this.port.readable.getReader();
+    this.log("Requesting NXT USB device...");
+    try {
+      this.device = opts?.usbDevice || await navigator.usb.requestDevice({ filters: [{ vendorId: 0x0694 }] });
+    } catch (err) {
+      this.log("USB device selection: " + (err?.message || err));
+      throw new Error("No NXT Bluetooth or USB device available.");
+    }
 
-					const ok = await this.keepAlive();
-					if (!ok) {
-							this.log("NXT did not respond to KeepAlive (BT).");
-							window.logStatus("Nxt: Please power on the device and Reconnect.");
-							await this.disconnect();
-							return;
-					}
+    this.isWebUSB = true;
+    this.isBluetooth = false;
+    await this.device.open();
+    await this.device.selectConfiguration(1);
+    await this.device.claimInterface(0);
+    this.usbOut = 1;
+    this.usbIn  = 2;
+    navigator.usb.addEventListener?.("disconnect", this._onUsbDisc = e => { if (e.device === this.device) this._lost("USB unplugged"); });
 
-					if (!this.name) {
-							this.name = this.manager._allocateName("Nxt");
-					}
+    this.log("Sending KeepAlive USB...");
+    const ok = await this.keepAlive();
+    if (!ok) {
+      this.log("NXT did not respond to KeepAlive (USB).");
+      window.logStatus("Nxt: Please power on the device and Reconnect.");
+      await this.disconnect();
+      return;
+    }
+    if (!this.name) this.name = this.manager._allocateName("Nxt");
+    this.log("Connected via USB.");
+    this.status = "Connected";
+    this._startMonitor();
+  }
 
-					this.log("Connected via Bluetooth.");
-					this.status = "Connected";
-					return;
+  // ---------------- Connection loss ----------------
+  // Every reply refreshes _lastReplyAt. Nothing heard for 3 s: a KeepAlive is sent (it also keeps the NXT from
+  // sleeping). 2 failed probes in a row (NXT switched off, out of Bluetooth range) = device lost.
+  _startMonitor() {
+    this._lastReplyAt = performance.now();
+    this._probeFails = 0;
+    clearInterval(this._monitor);
+    this._monitor = setInterval(async () => {
+      if (this._probing || this._isLost || !this.name) return;
+      if (performance.now() - this._lastReplyAt < 3000) return;
+      this._probing = true;
+      try {
+        const ok = await this.keepAlive();
+        if (ok) this._probeFails = 0;
+        else if (++this._probeFails >= 2) this._lost("no answer to KeepAlive");
+      } finally {
+        this._probing = false;
+      }
+    }, 1000);
+  }
 
-			} catch (err) {
-					if (opts?.port) throw err;   // reconnecting over Bluetooth: no USB picker
-					if (err.name === "AbortError") {
-							this.log("User cancelled Bluetooth port selection.");
-					} else {
-							this.log("Bluetooth connection failed:", err);
-					}
-			}
+  _lost(why) {
+    if (this._isLost || !this.name) return;
+    this._isLost = true;
+    this.log(`Connection lost (${why}).`);
+    this.manager?.handleDeviceLost?.(this);
+  }
 
-			// ---------------------------------------------------------
-			// STEP 2 — Serial canceled → ALWAYS show WebUSB picker
-			// ---------------------------------------------------------
-			this.log("Requesting NXT USB device...");
+  async forceDisconnect() {
+    this.queueActive = false;
+    await this._closeTransport();
+    this.status = "Disconnected";
+  }
 
-			try {
-					this.device = opts?.usbDevice || await navigator.usb.requestDevice({
-							filters: [{ vendorId: 0x0694 }]
-					});
+  async _closeTransport() {
+    clearInterval(this._monitor);
+    this._monitor = null;
+    if (this._onUsbDisc) { navigator.usb?.removeEventListener?.("disconnect", this._onUsbDisc); this._onUsbDisc = null; }
+    if (this.port && this._onSerialDisc) { this.port.removeEventListener?.("disconnect", this._onSerialDisc); this._onSerialDisc = null; }
+    const settle = (p, ms = 1000) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise(r => setTimeout(r, ms))]);
+    if (this.reader) await settle(this.reader.cancel());   // ends a pending read
+    try { this.reader?.releaseLock(); } catch {}
+    try { this.writer?.releaseLock(); } catch {}
+    if (this.isWebUSB && this.device) await settle(this.device.close());
+    else if (this.port) await settle(this.port.close());   // a stalled Bluetooth write must not block the close
+    this.reader = null;
+    this.writer = null;
+    this.port = null;
+    this.device = null;
+    this._pendingRead = null;
+    this._pendingUsbIn = null;
+    this._rx = new Uint8Array(0);
+  }
 
-			} catch (err) {
-					this.log("User cancelled USB device selection.");
-					throw new Error("No NXT Bluetooth or USB device available.");
-			}
-
-			// ---------------------------------------------------------
-			// STEP 3 — Connect via USB
-			// ---------------------------------------------------------
-			this.isWebUSB = true;
-
-			await this.device.open();
-			await this.device.selectConfiguration(1);
-			await this.device.claimInterface(0);
-
-			this.usbOut = 1;
-			this.usbIn  = 2;
-
-			this.log("Sending KeepAlive USB...");
-
-			const ok = await this.keepAlive();
-			if (!ok) {
-					this.log("NXT did not respond to KeepAlive (USB).");
-					window.logStatus("Nxt: Please power on the device and Reconnect.");
-					await this.disconnect();
-					return;
-			}
-
-			if (!this.name) {
-					this.name = this.manager._allocateName("Nxt");
-			}
-
-			this.log("Connected via USB.");
-			this.status = "Connected";
-	}
-
-
-	async disconnect() {
-		this.queueActive = false;
-
-		try { this.reader?.releaseLock(); } catch {}
-		try { this.writer?.releaseLock(); } catch {}
-
-		if (this.isWebUSB && this.device) {
-			try { await this.device.close(); } catch {}
-		} else {
-			try { await this.port?.close(); } catch {}
-		}
-
-		this.reader = null;
-		this.writer = null;
-		this.port = null;
-		this.device = null;
-
-		if (this.name) {
-			this.manager._removeDevice(this);
-			this.name = null;
-		}
-
-		this.status = "Disconnected";
-	}
+  async disconnect() {
+    this.queueActive = false;
+    await this._closeTransport();
+    if (this.name) {
+      this.manager._removeDevice(this);
+      this.name = null;
+    }
+    this.status = "Disconnected";
+  }
 
   resetPortStates() {
       this.lsPortInitialized = [false, false, false, false];
@@ -159,27 +172,34 @@ export class LegoNxt {
 
   // ---------------- Low-level packet I/O ----------------
 
-	async writeBytes(bytes) {
-		// --- USB transport ---
-		if (this.isWebUSB && this.device) {
-			await this.device.transferOut(this.usbOut, bytes);
-			return;
-		}
-
-		// --- Serial transport ---
-		if (!this.writer) return;
-		await this.writer.write(bytes);
-	}
+  // Writes with a 2 s limit (a Bluetooth COM port to a switched-off NXT can stall); a USB / port error = lost
+  async writeBytes(bytes) {
+    const write = (this.isWebUSB && this.device) ? this.device.transferOut(this.usbOut, bytes)
+                : this.writer ? this.writer.write(bytes) : null;
+    if (!write) return false;
+    let timer;
+    try {
+      const r = await Promise.race([write, new Promise(res => { timer = setTimeout(() => res("timeout"), 2000); })]);
+      if (r === "timeout") { this.log("Write timeout."); return false; }
+      return true;
+    } catch (err) {
+      if (err?.name === "NotFoundError" || err?.name === "NetworkError") this._lost(err.message || err.name);
+      else this.log("Write error: " + (err?.message || err));
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   _buildCommand(opcode, payload = [], noReply = false) {
     const type = noReply ? 0x80 : 0x00;
     const cmd = Uint8Array.from([type, opcode, ...payload]);
 
-		if (this.isWebUSB) {
-			const usbPacket = new Uint8Array(64); // Initializes all 64 bytes to 0x00
-			usbPacket.set(cmd);                   // Copies your command bytes into the front
-			return usbPacket;
-		}
+    if (this.isWebUSB) {
+      const usbPacket = new Uint8Array(64); // Initializes all 64 bytes to 0x00
+      usbPacket.set(cmd);                   // Copies your command bytes into the front
+      return usbPacket;
+    }
 
     const len = cmd.length;
     const lsb = len & 0xFF;
@@ -187,92 +207,97 @@ export class LegoNxt {
     return Uint8Array.from([lsb, msb, ...cmd]);
   }
 
-	async _readReply(expectedOpcode) {
-		const timeoutMs = 1000;
-		const t0 = performance.now();
+  // One read with a time limit. A read still pending at the timeout is kept for the next call (a second read()
+  // would lose the chunk the first one gets). null = timeout or error.
+  async _timedRead(ms) {
+    const TIMEOUT = {};
+    let timer;
+    const timeout = new Promise(r => { timer = setTimeout(() => r(TIMEOUT), Math.max(0, ms)); });
+    try {
+      if (this.isWebUSB) {
+        if (!this.device) return null;
+        if (!this._pendingUsbIn) this._pendingUsbIn = this.device.transferIn(this.usbIn, 64);
+        const r = await Promise.race([this._pendingUsbIn, timeout]);
+        if (r === TIMEOUT) return null;
+        this._pendingUsbIn = null;
+        if (!r || r.status !== "ok" || !r.data) return null;
+        return new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength);
+      }
+      if (!this.reader) return null;
+      if (!this._pendingRead) this._pendingRead = this.reader.read();
+      const r = await Promise.race([this._pendingRead, timeout]);
+      if (r === TIMEOUT) return null;
+      this._pendingRead = null;
+      if (r.done) { if (this.queueActive) this._lost("port closed"); return null; }
+      return r.value || null;
+    } catch (err) {
+      this._pendingRead = null;
+      this._pendingUsbIn = null;
+      if (!this.queueActive) return null;   // closing
+      if (this.isWebUSB) { if (err?.name === "NotFoundError" || err?.name === "NetworkError") this._lost(err.message || err.name); return null; }
+      // serial: a fatal error leaves no readable stream; otherwise take a new reader
+      try { this.reader?.releaseLock(); } catch {}
+      this.reader = null;
+      if (this.port?.readable) {
+        try { this.reader = this.port.readable.getReader(); } catch {}
+      } else {
+        this._lost(err?.message || "read error");
+      }
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
-		// ---------------------------------------------------------
-		// USB (LEGO Windows driver — fixed 64-byte packets)
-		// ---------------------------------------------------------
-		if (this.isWebUSB) {
-			this.log("Waiting for Reply (USB)...");
+  async _readReply(expectedOpcode) {
+    const timeoutMs = 1000;
+    const t0 = performance.now();
+    const left = () => timeoutMs - (performance.now() - t0);
 
-			while (performance.now() - t0 < timeoutMs) {
-				const result = await this.device.transferIn(this.usbIn, 64);
-				if (!result || result.status !== "ok") continue;
+    // USB (fixed 64-byte packets)
+    if (this.isWebUSB) {
+      while (left() > 0) {
+        const reply = await this._timedRead(left());
+        if (!reply) continue;
+        if (reply[0] !== 0x02 || reply[1] !== expectedOpcode) continue;   // a late reply to an earlier command
+        return reply;   // 64 bytes, read at fixed offsets (trimming the trailing zeros could cut a status 0x00)
+      }
+      return null;
+    }
 
-				const reply = new Uint8Array(result.data.buffer);
-
-				// Must start with reply telegram type
-				if (reply[0] !== 0x02) continue;
-
-				// Must match opcode
-				if (reply[1] !== expectedOpcode) continue;
-
-				// Trim trailing zeros
-				let end = reply.length;
-				while (end > 0 && reply[end - 1] === 0x00) end--;
-
-				const pkt = reply.slice(0, end);
-				return pkt;
-			}
-
-			return null;
-		}
-
-		// ---------------------------------------------------------
-		// BLUETOOTH (framed packets with length header)
-		// ---------------------------------------------------------
-		let collected = new Uint8Array(0);
-
-		const append = (chunk) => {
-			const tmp = new Uint8Array(collected.length + chunk.length);
-			tmp.set(collected);
-			tmp.set(chunk, collected.length);
-			collected = tmp;
-		};
-
-		const readChunk = async () => {
-			const { value, done } = await this.reader.read();
-			if (done || !value) return null;
-			append(value);
-			return value.length;
-		};
-
-		// Read length header
-		while (collected.length < 2 && performance.now() - t0 < timeoutMs) {
-			const n = await readChunk();
-			if (!n) break;
-		}
-		if (collected.length < 2) return null;
-
-		const len = collected[0] | (collected[1] << 8);
-
-		// Read full packet
-		while (collected.length < 2 + len && performance.now() - t0 < timeoutMs) {
-			const n = await readChunk();
-			if (!n) break;
-		}
-		if (collected.length < 2 + len) return null;
-
-		const pkt = collected.slice(2, 2 + len);
-		if (pkt[0] !== 0x02) return null;
-		if (pkt[1] !== expectedOpcode) return null;
-
-		return pkt;
-	}
+    // Bluetooth: [len lsb, len msb, packet]; bytes beyond a packet are kept in _rx for the next reply
+    const append = (chunk) => {
+      const tmp = new Uint8Array(this._rx.length + chunk.length);
+      tmp.set(this._rx);
+      tmp.set(chunk, this._rx.length);
+      this._rx = tmp;
+    };
+    while (true) {
+      while (this._rx.length >= 2) {
+        const len = this._rx[0] | (this._rx[1] << 8);
+        if (this._rx.length < 2 + len) break;
+        const pkt = this._rx.slice(2, 2 + len);
+        this._rx = this._rx.slice(2 + len);
+        if (pkt[0] === 0x02 && pkt[1] === expectedOpcode) return pkt;   // else: a late reply, dropped
+      }
+      if (left() <= 0) return null;
+      const chunk = await this._timedRead(left());
+      if (chunk) append(chunk);
+    }
+  }
 
   async _sendCommand(opcode, payload = [], expectReply = true) {
     return this.enqueue(async () => {
       const noReply = !expectReply;
       const buff = this._buildCommand(opcode, payload, noReply);
-      await this.writeBytes(buff);
+      const sent = await this.writeBytes(buff);
 
-      if (!expectReply) return null;
+      if (!expectReply || !sent) return null;
 
       const reply = await this._readReply(opcode);
       if (!reply) return null;
-			
+      this._lastReplyAt = performance.now();
+
       const status = reply[2];
       if (status !== 0x00) {
         this.log(`NXT error for opcode 0x${opcode.toString(16)}: status 0x${status.toString(16)}`);
