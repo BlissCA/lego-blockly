@@ -633,10 +633,18 @@ export class LegoInterfaceA_v2 {
 
     try {
       if (this.port) {
-        // Optionally tell Arduino to disconnect
-        try {
-          await this.writeBytes(this.FORCE_DISCONNECT_CMD);
-        } catch {}
+        // Tell the gateway to go back to legacy mode (and stop its status packets). Written directly: the command
+        // queue is already closed here (queueActive = false), writeBytes() used to drop the byte silently.
+        if (this.port.writable) {
+          try {
+            const w = this.port.writable.getWriter();
+            try {
+              await Promise.race([w.write(this.FORCE_DISCONNECT_CMD), new Promise(r => setTimeout(r, 500))]);
+            } finally {
+              w.releaseLock();
+            }
+          } catch {}
+        }
         await this.port.close();
         this.log("Port closed.");
       }

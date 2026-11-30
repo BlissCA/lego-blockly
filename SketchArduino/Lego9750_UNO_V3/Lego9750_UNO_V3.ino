@@ -65,6 +65,10 @@ const uint8_t HEADER1 = 0xAF;
 
 const unsigned long PACKET_INTERVAL_US   = 5000; // 5 ms
 const unsigned long KEEPALIVE_TIMEOUT_MS = 3000; // 3 seconds
+// Standby without any byte for this long: the app is gone (tab closed, 0x70 lost): back to legacy mode, which
+// also stops the status packets (a terminal opened next got them non-stop). The app's packet timeout is 5 s,
+// so its keep-alive has stopped by then.
+const unsigned long STANDBY_GIVEUP_MS = 10000;
 
 
 // ---------------- Input state / counters ----------------
@@ -386,6 +390,14 @@ void loop() {
     if (!standby && (millis() - lastCommandTime) > KEEPALIVE_TIMEOUT_MS) {
       for (uint8_t i = 0; i < 6; i++) { pwmValues[i] = 0; analogWrite(OUT_PINS[i], 0); }
       standby = true;   // stays in Blockly mode, see 'standby'
+    }
+    if (standby && (millis() - lastCommandTime) > STANDBY_GIVEUP_MS) {
+      standby = false;
+      blocklyHsIdx = 0;
+      for (uint8_t i = 0; i < 6; i++) { pwmValues[i] = 0; analogWrite(OUT_PINS[i], 0); }
+      connected   = false;   // the next loop() goes back to legacy mode (as after 0x70)
+      currentMode = MODE_NONE;
+      return;
     }
 
     // Poll inputs
