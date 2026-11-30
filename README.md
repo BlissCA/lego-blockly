@@ -20,7 +20,7 @@ Lego Blockly supports these devices:  *See also [LEGO_BLOCKLY_CONNECTIONS](LEGO_
 - **Lego Interface B**
 - **Lego Interface A** with an Arduino (Uno/Nano or ESP32(BT, ESP-WROOM-32, 30Pin prefered) sketch provided).
 - **Lego RCX / ControlMaster** (RCX with Serial or USB IR Tower(See Notes)).  Lego Blockly does not create RCX programs to upload into the brick.  Only for inter communication.  Most Practical use: Send recieve message.  Also support the RCX IR Remote Handset.
-- **Lego NXT** (BT or USB)
+- **Lego NXT** (BT or USB) See the same notes as for the RCX IR Tower.  Windows user must use Zadig to replace Lego Driver.
 - **VLL : Visual Light Link** for Code Pilot and MicroScout brick.  
 	- Using a USB-Serial FTDI adapter and a Led + Resistor connected to DTR Pin and GND (or +3.3V depending)
 	- Using the RCX USB Tower which has VLL capabilities. (Category RCX/CM in Lego Blockly)
@@ -112,6 +112,7 @@ Special thanks to people who participate in these forum threads.  They give prec
 		- See very small footprint setup by @Toastie on Eurobricks forum: [Lego Interface A ESP32 setup](https://www.eurobricks.com/forum/forums/topic/200778-project-programs-to-allow-interactions-between-old-lego-control-interfaces-rcx-lego-interface-b-others/page/25/#findComment-3838950)
 		
 - RCX USB IR Tower:  **IMPORTANT NOTE FOR WINDOWS USERS.** You must ues [Zadig](https://zadig.akeo.ie/) tool to make the RCX USB IR Tower seen as a WinUSB driver in windows device manager...\
+Go to Options and click "List All Devices" first.  Then the drop down will show all Existing Drivers.
 ![LEGO USB Tower Zadig Config](https://bricksafe.com/files/Bliss2025/lego-blockly-october-2026/zadig-2.9_RCVqgiagcE.png/640x283.png) 
 
 ## Wonderful other related projects by others:
