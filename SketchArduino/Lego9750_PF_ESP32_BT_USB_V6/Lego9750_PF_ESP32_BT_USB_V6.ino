@@ -34,7 +34,9 @@ uint8_t blocklyHsIdx = 0;   // a new handshake while in Blockly mode (page reloa
 // Legacy bytes that may come from the LEGO Blockly app instead of a legacy program: after a reset (button, ESP32 EN)
 // the app, which does not know yet, may still send its keep-alive (0x02 every 1.9 s, "output 1 on" for TC Logo),
 // its disconnect (0x70) or output commands (0x9n / 0xAn / 0xBn + value). Outside a stream such bytes are ignored:
-// 0x02 and any byte with bit 6 or 7 set (the outputs are bits 0-5). Other single bytes are applied at once
+// any byte with bit 6 or 7 set (the outputs are bits 0-5), and 0x02 during the first 3 s after the start (the app
+// stops its keep-alive as soon as it sees READY, so later a single 0x02 is LEGO Lines' "output 1 on" and is
+// applied). Other single bytes are applied at once
 // (LEGO Lines and other programs that send a byte only when the outputs change). In a stream (8 bytes within
 // 100 ms, TC Logo: about one per ms; ends after 1 s without a byte) every byte is applied.
 const uint8_t  TCLOGO_ARM_BYTES = 8;
@@ -44,6 +46,8 @@ uint8_t  tclogoCount   = 0;
 uint32_t tclogoFirstUs = 0;
 uint32_t tclogoLastUs  = 0;
 bool     tclogoArmed   = false;
+const uint32_t LONE02_GUARD_MS = 3000;   // a single 0x02 is ignored this long after the start (see above)
+uint32_t legacyStartMs = 0;              // set when the gateway starts in legacy mode (READY)
 
 bool tclogoArm(uint8_t b, uint32_t now) {
   if (tclogoArmed && (uint32_t)(now - tclogoLastUs) > TCLOGO_IDLE_US) tclogoArmed = false;
@@ -58,7 +62,8 @@ bool tclogoArm(uint8_t b, uint32_t now) {
     tclogoCount = 0;
     return true;
   }
-  return b != 0x02 && (b & 0xC0) == 0;   // a single byte that the app never sends alone
+  if (b & 0xC0) return false;                                                // never a legacy pattern
+  return b != 0x02 || (uint32_t)(millis() - legacyStartMs) > LONE02_GUARD_MS;   // 0x02: see above
 }
 
 
@@ -769,6 +774,7 @@ void loop() {
 
     connected   = true;
     currentMode = MODE_LEGACY;   // default
+    legacyStartMs = millis();
     lastPacketTime  = micros();
     lastCommandTime = millis();
   }
