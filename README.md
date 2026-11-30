@@ -113,7 +113,8 @@ Special thanks to people who participate in these forum threads.  They give prec
 		
 - RCX USB IR Tower:  **IMPORTANT NOTE FOR WINDOWS USERS.** You must ues [Zadig](https://zadig.akeo.ie/) tool to make the RCX USB IR Tower seen as a WinUSB driver in windows device manager...\
 Go to Options and click "List All Devices" first.  Then the drop down will show all Existing Drivers.
-![LEGO USB Tower Zadig Config](https://bricksafe.com/files/Bliss2025/lego-blockly-october-2026/zadig-2.9_RCVqgiagcE.png/640x283.png) 
+![LEGO USB Tower Zadig Config](https://bricksafe.com/files/Bliss2025/lego-blockly-october-2026/zadig-2.9_RCVqgiagcE.png/640x283.png)\
+You will have to do this also for the Lego NXT USB driver should you need it (Not needed for Bluetooth connection)
 
 ## Wonderful other related projects by others:
 - For RCX brick: [BlockNQC](https://www.webpbrick.com/nqc/blocknqc/) and [WebPBrick](https://www.webpbrick.com/ide/) by @maehw (https://github.com/maehw)
