@@ -694,6 +694,7 @@ export class LegoRcx {
 
       this.log(`Full brick online. Name assigned: ${this.name}`);
       this.status = "Connected";
+      this._startBrickMonitor();
       if (typeof window.logStatus === "function") {
         window.logStatus(`${this.name}: Connected with ${this.devicePrefix} brick online.`);
       }
@@ -811,6 +812,7 @@ export class LegoRcx {
         }
 
         this.status = "Connected";
+        this._startBrickMonitor();
         this.log(`USB Tower connected, full brick online. Name assigned: ${this.name} (IN ep: ${this._usbInEpNum}, OUT ep: ${this._usbOutEpNum})`);
         if (typeof window !== "undefined" && typeof window.logStatus === "function") {
           window.logStatus(`${this.name}: Connected via USB IR Tower with Rcx brick online.`);
@@ -917,6 +919,7 @@ export class LegoRcx {
       }
 
       this.log(`Upgraded from ${oldName} to full brick online. New name: ${this.name}`);
+      this._startBrickMonitor();
       if (typeof window.logStatus === "function") {
         window.logStatus(`${this.name}: RCX brick detected and online!`);
       }
@@ -1330,6 +1333,31 @@ export class LegoRcx {
     this.manager?.handleDeviceLost?.(this);
   }
 
+  // Brick switched off (or out of IR range): nothing heard from it for 5 s -> Alive (0x10; CyberMaster: its
+  // handshake), 3 tries of 1 s each; 2 failed probes in a row = connection lost (~11 s). Tower-Only mode is not
+  // probed (no brick), nor a firmware download or a USB tower out of IR mode. The probes also keep the RCX from
+  // switching itself off while it is connected (any IR command resets its sleep timer).
+  _startBrickMonitor() {
+    this._lastReplyAt = performance.now();
+    this._probeFails = 0;
+    clearInterval(this._brickMonitor);
+    this._brickMonitor = setInterval(async () => {
+      if (this._probing || this._isLost || !this.name || !this.queueActive) return;
+      if (!this.hasBrick || this.isTowerOnly || this._firmwareBusy) return;
+      if (this.usbDevice && this._towerMode && this._towerMode !== "ir") return;
+      if (performance.now() - this._lastReplyAt < 5000) return;
+      this._probing = true;
+      try {
+        const ok = this.isCM ? await this._handshakeCM(true) : await this.alive(true);
+        if (ok) this._probeFails = 0;
+        else if (++this._probeFails >= 2 && this.hasBrick && !this._firmwareBusy) this._lost("the brick does not answer: switched off or out of IR range?");
+      } catch {
+      } finally {
+        this._probing = false;
+      }
+    }, 1000);
+  }
+
   // Called by handleDeviceLost: closes everything, the Device Manager removes the device itself
   async forceDisconnect() {
     this._keepEntry = true;
@@ -1494,6 +1522,7 @@ export class LegoRcx {
         const result = await replyPromise;
 
         if (result !== null) {
+          this._lastReplyAt = performance.now();   // the brick is there (see _startBrickMonitor)
           await new Promise((r) => setTimeout(r, 20));
           return result;
         }
@@ -1530,6 +1559,8 @@ export class LegoRcx {
   async disconnect() {
     this._fwCancel = true; // abort a running firmware download, if any
     this.stopRemoteKeepAlive();
+    clearInterval(this._brickMonitor);
+    this._brickMonitor = null;
     this.queueActive = false;
     this.isReading = false;
 
