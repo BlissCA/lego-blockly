@@ -48,6 +48,9 @@ export class CCubesESP32BLE {
     this._scanResolve = null;
 
     this._assignResolvers = { 1: null, 2: null };
+    // Optional cube retried by the program: its failures are reported once, until it connects again
+    this._optFailLogged = { 1: false, 2: false };
+    this._quietAssign = { 1: false, 2: false };
     // Set by the "cube ... MAC ... optional" block, cleared when a program starts (deviceManager.clearOptional):
     // an optional cube that fails to connect or is lost does not stop the program.
     this.cubeOptional = { 1: false, 2: false };
@@ -193,6 +196,7 @@ export class CCubesESP32BLE {
           this.cubes[cubeNum].isConnected = true;
           this.cubes[cubeNum].mac = mac;
           this.log(`Cube #${cubeNum} CONNECTED to ${mac}`);
+          this._optFailLogged[cubeNum] = false;
           window.logStatus?.(`Cube #${cubeNum} connected (${mac})`);
           if (this._assignResolvers[cubeNum]) {
             this._assignResolvers[cubeNum].resolve({ success: true, cube: cubeNum, mac });
@@ -215,7 +219,7 @@ export class CCubesESP32BLE {
           this.cubes[cubeNum].isConnected = false;
           this.cubes[cubeNum].mac = "";
           this.log(`Cube #${cubeNum} connection FAILED.`);
-          window.logStatus?.(`Cube #${cubeNum} connection failed`);
+          if (!this._quietAssign[cubeNum]) window.logStatus?.(`Cube #${cubeNum} connection failed`);
           if (this._assignResolvers[cubeNum]) {
             this._assignResolvers[cubeNum].reject(new Error(`Cube #${cubeNum} connection failed`));
             this._assignResolvers[cubeNum] = null;
@@ -362,6 +366,7 @@ export class CCubesESP32BLE {
 
   clearCubeOptional() {
     this.cubeOptional = { 1: false, 2: false };
+    this._optFailLogged = { 1: false, 2: false };
   }
 
   // A connected cube was lost while a program runs: it stops the program, unless the cube is optional
@@ -383,12 +388,20 @@ export class CCubesESP32BLE {
       await this.assignCube(idx, macAddress);
       return true;
     }
+    this._quietAssign[idx] = true;   // the bridge's FAILED line is not shown, only the message below
     try {
       await this.assignCube(idx, macAddress);
       return true;
     } catch (err) {
-      window.logStatus?.(`${this.name}: cube #${idx} not connected (${err?.message || err}), program continues (optional cube).`);
+      // reported once: a program that retries every few seconds does not fill the Status panel
+      if (!this._optFailLogged[idx]) {
+        this._optFailLogged[idx] = true;
+        window.logStatus?.(`${this.name}: cube #${idx} not connected (${err?.message || err}), program continues (optional cube; further attempts are not reported).`);
+      }
+      this.log(`Cube #${idx} optional connect failed: ${err?.message || err}`);
       return false;
+    } finally {
+      this._quietAssign[idx] = false;
     }
   }
 
