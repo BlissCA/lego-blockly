@@ -223,6 +223,7 @@ export class DeviceManager {
   clearOptional() {
     this.optionalNames.clear();
     this._absentLogged.clear();
+    for (const d of this.devices) d.clearCubeOptional?.();   // Circuit Cubes gateway: optional cubes
   }
 
   setOptional(name) {

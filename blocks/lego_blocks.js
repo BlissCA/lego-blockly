@@ -5994,7 +5994,7 @@ window.addEventListener("load", () => {
     },
     {
       "type": "cube_assign",
-      "message0": "%1 cube %2 MAC %3",
+      "message0": "%1 cube %2 MAC %3 optional %4",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getCCubesESP32Dropdown },
 				{ "type": "field_dropdown", "name": "CUBE", "options": [["1", "1"],["2", "2"]]},
@@ -6002,13 +6002,26 @@ window.addEventListener("load", () => {
           "type": "input_value",
           "name": "MAC",
           "check": "String"
-        }
+        },
+        { "type": "field_checkbox", "name": "OPTIONAL", "checked": false }
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": "#007dd6",
-      "tooltip": "Assign MAC address to a Cube"
+      "tooltip": "Connect a Cube (MAC address) to the gateway. Optional unchecked: a failure, or losing the cube later, stops the program. Optional checked: the program goes on (see 'cube connected?')."
+    },
+    {
+      "type": "cube_connected",
+      "message0": "%1 cube %2 connected?",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getCCubesESP32Dropdown },
+        { "type": "field_dropdown", "name": "CUBE", "options": [["1", "1"],["2", "2"]]}
+      ],
+      "inputsInline": true,
+      "output": "Boolean",
+      "colour": "#007dd6",
+      "tooltip": "True when this Cube is connected to the gateway"
     },
     {
       "type": "cube_scan",

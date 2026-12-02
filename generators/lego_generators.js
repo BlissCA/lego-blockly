@@ -3560,16 +3560,24 @@ javascriptGenerator.forBlock["cube_stop_all"] = function (block) {
 javascriptGenerator.forBlock["cube_assign"] = function (block) {
   const dev  = block.getFieldValue("DEVICE");
   const cube = block.getFieldValue("CUBE");
-  const mac  = javascriptGenerator.valueToCode(block, "MAC", javascriptGenerator.ORDER_NONE) || "0";
+  const mac  = javascriptGenerator.valueToCode(block, "MAC", javascriptGenerator.ORDER_NONE) || "\"\"";
+  const optional = block.getFieldValue("OPTIONAL") === "TRUE";
 
   return `
 {
   shouldStop();
   const dev = deviceManager.getDeviceByName("${dev}");
   if (!dev) throw new Error("Device lost");
-  await dev.assignCube(${cube}, ${mac});
+  await dev.connectCubeBlock(${cube}, ${mac}, ${optional});
 }
 `;
+};
+
+javascriptGenerator.forBlock["cube_connected"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const cube = block.getFieldValue("CUBE");
+  // === true: a missing optional gateway is a stand-in that answers 0
+  return [`((await deviceManager.getDeviceByName("${dev}").isCubeConnected(${cube})) === true)`, javascriptGenerator.ORDER_ATOMIC];
 };
 
 javascriptGenerator.forBlock["cube_scan"] = function (block) {

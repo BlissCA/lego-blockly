@@ -3327,7 +3327,8 @@ const toolbox = {
             }
           }
         },
-        { "kind": "block", "type": "cube_stop_all" }
+        { "kind": "block", "type": "cube_stop_all" },
+        { "kind": "block", "type": "cube_connected" }
       ]
     },
     {

@@ -48,6 +48,9 @@ export class CCubesESP32BLE {
     this._scanResolve = null;
 
     this._assignResolvers = { 1: null, 2: null };
+    // Set by the "cube ... MAC ... optional" block, cleared when a program starts (deviceManager.clearOptional):
+    // an optional cube that fails to connect or is lost does not stop the program.
+    this.cubeOptional = { 1: false, 2: false };
     this._incomingBuffer = "";
 
     this._handleNotification = this._handleNotification.bind(this);
@@ -196,6 +199,7 @@ export class CCubesESP32BLE {
             this._assignResolvers[cubeNum] = null;
           }
         } else if (state === "DISCONNECTED") {
+          const wasConnected = this.cubes[cubeNum].isConnected;
           this.cubes[cubeNum].isConnected = false;
           this.cubes[cubeNum].mac = "";
           this.cubePortState[cubeNum] = { a: null, b: null, c: null };
@@ -204,6 +208,8 @@ export class CCubesESP32BLE {
           if (this._assignResolvers[cubeNum]) {
             this._assignResolvers[cubeNum].reject(new Error(`Cube #${cubeNum} disconnected`));
             this._assignResolvers[cubeNum] = null;
+          } else if (wasConnected) {
+            this._cubeLost(cubeNum);
           }
         } else if (state === "FAILED") {
           this.cubes[cubeNum].isConnected = false;
@@ -348,6 +354,42 @@ export class CCubesESP32BLE {
 
     await this.writeLine(`ASSIGN:${idx}:${mac}`);
     return promise;
+  }
+
+  setCubeOptional(cubeIndex, optional = true) {
+    this.cubeOptional[this._normalizeCubeIndex(cubeIndex)] = !!optional;
+  }
+
+  clearCubeOptional() {
+    this.cubeOptional = { 1: false, 2: false };
+  }
+
+  // A connected cube was lost while a program runs: it stops the program, unless the cube is optional
+  _cubeLost(idx) {
+    if (!window.currentExecution) return;
+    if (this.cubeOptional[idx]) {
+      window.logStatus?.(`${this.name}: cube #${idx} lost, program continues (optional cube).`);
+      return;
+    }
+    window.stopRequested = true;
+    window.logStatus?.(`${this.name}: cube #${idx} lost. Program stopped.`);
+  }
+
+  // The "cube ... MAC" block. optional = true: a failure is only reported, the program goes on (returns false)
+  async connectCubeBlock(cubeIndex, macAddress, optional = false) {
+    const idx = this._normalizeCubeIndex(cubeIndex);
+    this.cubeOptional[idx] = !!optional;
+    if (!optional) {
+      await this.assignCube(idx, macAddress);
+      return true;
+    }
+    try {
+      await this.assignCube(idx, macAddress);
+      return true;
+    } catch (err) {
+      window.logStatus?.(`${this.name}: cube #${idx} not connected (${err?.message || err}), program continues (optional cube).`);
+      return false;
+    }
   }
 
   async disconnectCube(cubeIndex) {
