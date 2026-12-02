@@ -50,7 +50,6 @@ export class CCubesESP32BLE {
     this._assignResolvers = { 1: null, 2: null };
     // Optional cube retried by the program: its failures are reported once, until it connects again
     this._optFailLogged = { 1: false, 2: false };
-    this._quietAssign = { 1: false, 2: false };
     // Set by the "cube ... MAC ... optional" block, cleared when a program starts (deviceManager.clearOptional):
     // an optional cube that fails to connect or is lost does not stop the program.
     this.cubeOptional = { 1: false, 2: false };
@@ -219,7 +218,8 @@ export class CCubesESP32BLE {
           this.cubes[cubeNum].isConnected = false;
           this.cubes[cubeNum].mac = "";
           this.log(`Cube #${cubeNum} connection FAILED.`);
-          if (!this._quietAssign[cubeNum]) window.logStatus?.(`Cube #${cubeNum} connection failed`);
+          // an optional cube reports its failure through connectCubeBlock (once), whatever call this answer belongs to
+          if (!this.cubeOptional[cubeNum]) window.logStatus?.(`Cube #${cubeNum} connection failed`);
           if (this._assignResolvers[cubeNum]) {
             this._assignResolvers[cubeNum].reject(new Error(`Cube #${cubeNum} connection failed`));
             this._assignResolvers[cubeNum] = null;
@@ -388,7 +388,6 @@ export class CCubesESP32BLE {
       await this.assignCube(idx, macAddress);
       return true;
     }
-    this._quietAssign[idx] = true;   // the bridge's FAILED line is not shown, only the message below
     try {
       await this.assignCube(idx, macAddress);
       return true;
@@ -400,8 +399,6 @@ export class CCubesESP32BLE {
       }
       this.log(`Cube #${idx} optional connect failed: ${err?.message || err}`);
       return false;
-    } finally {
-      this._quietAssign[idx] = false;
     }
   }
 
