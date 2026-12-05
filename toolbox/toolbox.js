@@ -197,6 +197,22 @@ const toolbox = {
         },
         {
           "kind": "category",
+          "name": "Topics",
+          "contents": [
+            { "kind": "block", "type": "topic_publish", "inputs": {
+                "PAYLOAD": { "shadow": { "type": "text", "fields": { "TEXT": "Run" } } },
+                "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
+            { "kind": "block", "type": "topic_has_new", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
+            { "kind": "block", "type": "topic_read", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
+            { "kind": "block", "type": "topic_wait", "inputs": {
+                "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } },
+                "MS": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } } } },
+            { "kind": "block", "type": "topic_clear", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
+            { "kind": "block", "type": "topic_clear_all" }
+          ]
+        },
+        {
+          "kind": "category",
           "name": "Interactive Control",
           "contents": [
             { "kind": "block", "type": "lego_button_event" },

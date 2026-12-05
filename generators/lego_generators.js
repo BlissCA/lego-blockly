@@ -248,6 +248,37 @@ javascriptGenerator.forBlock["device_connected"] = function (block) {
   return [`deviceManager.isConnected(${JSON.stringify(name)})`, javascriptGenerator.ORDER_FUNCTION_CALL];
 };
 
+// ---------------- Topics (topicBus.js) ----------------
+function topicCode(block) {
+  return javascriptGenerator.valueToCode(block, "TOPIC", javascriptGenerator.ORDER_NONE) || '""';
+}
+
+javascriptGenerator.forBlock["topic_publish"] = function (block) {
+  const payload = javascriptGenerator.valueToCode(block, "PAYLOAD", javascriptGenerator.ORDER_NONE) || '""';
+  return `shouldStop();\nwindow.topicBus.publish(${topicCode(block)}, ${payload});\n`;
+};
+
+javascriptGenerator.forBlock["topic_has_new"] = function (block) {
+  return [`window.topicBus.hasNew(${topicCode(block)})`, javascriptGenerator.ORDER_FUNCTION_CALL];
+};
+
+javascriptGenerator.forBlock["topic_read"] = function (block) {
+  return [`window.topicBus.read(${topicCode(block)})`, javascriptGenerator.ORDER_FUNCTION_CALL];
+};
+
+javascriptGenerator.forBlock["topic_wait"] = function (block) {
+  const ms = javascriptGenerator.valueToCode(block, "MS", javascriptGenerator.ORDER_NONE) || "0";
+  return [`(await window.topicBus.waitFor(${topicCode(block)}, ${ms}))`, javascriptGenerator.ORDER_ATOMIC];
+};
+
+javascriptGenerator.forBlock["topic_clear"] = function (block) {
+  return `window.topicBus.clear(${topicCode(block)});\n`;
+};
+
+javascriptGenerator.forBlock["topic_clear_all"] = function (block) {
+  return `window.topicBus.clearAll();\n`;
+};
+
 javascriptGenerator.forBlock["lego_wait_until"] = function (block) {
   const cond = javascriptGenerator.valueToCode(block, "COND", javascriptGenerator.ORDER_NONE) || "false";
 

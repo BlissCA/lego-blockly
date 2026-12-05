@@ -34,6 +34,9 @@ import "./device/DeviceCCubesESP32BLE.js";
 import "./device/DeviceESP32io.js";
 import "./device/deviceManager.js";
 
+// Messages between apps (topics)
+import "./topicBus.js";
+
 let currentProjectName = "lego-project";
 let currentProjectFileHandle = null;
 let currentProjectFileHandleForStartIn = null;
@@ -1085,6 +1088,7 @@ window.updateBlockDisplay = function(blockId, value) {
 
 function onProgramFinished() {
   window.isProgramRunning = false;
+  window.topicBus?.programEnded();   // topics: stop collecting unless a task still runs
 
   const btn = document.getElementById("runBtn");
   btn.classList.remove("running");
@@ -1212,6 +1216,7 @@ document.getElementById("runBtn").onclick = async () => {
 
   window.stopRequested = false;
   window.deviceManager.clearOptional?.();
+  window.topicBus?.start();   // topics: collect from now on, every slot empty
 
   // 2. Wrap the generated code in an async IIFE
   const asyncWrapper = new Function(
@@ -1258,9 +1263,12 @@ document.getElementById("runBtn").onclick = async () => {
 document.getElementById("stopBtn").onclick = async () => {
   // Stop the program FIRST: while the devices are being stopped (each stop awaits a reply), a running
   // loop must not send new motor commands, or they reach the device after the stop and restart the motor
-  if (window.isProgramRunning) window.stopRequested = true;
+  // Tasks may still run after the main flow ended ("Program finished"): STOP must stop them too, waits included
+  const tasksRunning = Object.values(window.NamedTaskState || {}).some(s => s?.running);
+  if (window.isProgramRunning || tasksRunning) window.stopRequested = true;
   NamedTask.stopAll();
   NamedEventTimer.cancelAll();
+  window.topicBus?.stop();   // topics: every slot empty, collecting stops
 
   logStatus("Stopping all Devices...");
 
@@ -1316,7 +1324,7 @@ document.getElementById("stopBtn").onclick = async () => {
     }
   }
 
-  if (!window.isProgramRunning) return;
+  if (!window.isProgramRunning && !tasksRunning) return;
 
   window.stopRequested = true;
 

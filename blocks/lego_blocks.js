@@ -1524,6 +1524,80 @@ window.addEventListener("load", () => {
                  "\"other name...\" to type a name that is not in the list."
     },
 
+    // ---------------- Topics: messages between apps (tabs / windows of this browser) ----------------
+    {
+      "type": "topic_publish",
+      "message0": "publish %1 on topic %2",
+      "args0": [
+        { "type": "input_value", "name": "PAYLOAD" },
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 180,
+      "tooltip": "Sends the value (text, number, true / false or a list) on this topic to every LEGO Blockly app " +
+                 "open in this browser, this one included. Each app keeps only the latest message of each topic, " +
+                 "and only while its program runs. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
+    },
+    {
+      "type": "topic_has_new",
+      "message0": "new message on topic %1 ?",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "output": "Boolean",
+      "colour": 180,
+      "tooltip": "True when a message arrived on this topic since it was last read. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
+    },
+    {
+      "type": "topic_read",
+      "message0": "read topic %1",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "output": null,
+      "colour": 180,
+      "tooltip": "The latest message on this topic, exactly as sent; it is then removed (the next read gives \"\" " +
+                 "until a new message arrives). \"\" when there is no new message. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
+    },
+    {
+      "type": "topic_wait",
+      "message0": "wait for topic %1 timeout %2 ms",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" },
+        { "type": "input_value", "name": "MS", "check": "Number" }
+      ],
+      "inputsInline": true,
+      "output": null,
+      "colour": 180,
+      "tooltip": "Waits for a new message on this topic, then reads it (removed, like 'read topic'). " +
+                 "Timeout in milliseconds, 0 = wait forever; gives \"\" when the time is up. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
+    },
+    {
+      "type": "topic_clear",
+      "message0": "clear topic %1",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 180,
+      "tooltip": "Throws away the message waiting on this topic (for example before 'wait for topic', " +
+                 "to take only a fresh one). Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
+    },
+    {
+      "type": "topic_clear_all",
+      "message0": "clear all topics",
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 180,
+      "tooltip": "Throws away every message waiting in this app."
+    },
+
     {
       "type": "lego_wait_time",
       "message0": "wait %1 seconds",

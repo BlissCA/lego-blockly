@@ -9,6 +9,7 @@ const ASSETS = [
   "./",
   "./index.html",
   "./main.js",
+  "./topicBus.js",
   "./styles.css",
   "./manifest.json",
 
