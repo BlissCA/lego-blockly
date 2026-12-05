@@ -197,7 +197,7 @@ const toolbox = {
         },
         {
           "kind": "category",
-          "name": "Topics",
+          "name": "Messaging",
           "contents": [
             { "kind": "block", "type": "topic_publish", "inputs": {
                 "PAYLOAD": { "shadow": { "type": "text", "fields": { "TEXT": "Run" } } },
