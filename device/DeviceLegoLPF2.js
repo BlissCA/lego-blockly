@@ -10,6 +10,8 @@ const SUBCMD_START_SPEED              = 0x07; // regulated speed
 const SUBCMD_START_SPEED_FOR_TIME     = 0x09; // time-based movement
 const SUBCMD_START_SPEED_FOR_DEGREES  = 0x0B; // angle-based movement
 const SUBCMD_GOTO_ABS_POS             = 0x0D; // absolute position
+const SUBCMD_SET_ACC_TIME             = 0x05; // acceleration time (ms) of a port
+const SUBCMD_SET_DEC_TIME             = 0x06; // deceleration time (ms) of a port
 
 
 // LPF2 BLE UUIDs + connection tuning
@@ -3384,6 +3386,12 @@ export class LegoLPF2 {
 
 		msg.set(payload, 5);
 
+		// A new order on this port cancels the end state still pending after a ramped stop
+		if (this._rampStopTimers?.[port] && !this._rampStopSending) {
+			clearTimeout(this._rampStopTimers[port]);
+			delete this._rampStopTimers[port];
+		}
+
 		// Remember the last output command so a hub error can be matched to it
 		this._lastOut = { port: port & 0xFF, sub: payload[0], t: performance.now() };
 		if (LPF2_DEBUG.motors) {
@@ -3422,7 +3430,7 @@ export class LegoLPF2 {
 			SUBCMD_START_SPEED,
 			speed & 0xFF,
 			maxPower & 0xFF,
-			useProfile & 0xFF
+			this._profileBits(port, useProfile)
 		]);
 
 		await this._sendMotorCommand(port, payload, { waitFbk: false });
@@ -3444,7 +3452,7 @@ export class LegoLPF2 {
 			speed & 0xFF,   // signed speed
 			100,            // MaxPower
 			endState & 0xFF,
-			useProfile & 0xFF
+			this._profileBits(port, useProfile)
 		]);
 
 		await this._sendMotorCommand(port, payload, { waitFbk });
@@ -3478,7 +3486,7 @@ export class LegoLPF2 {
 			speed & 0xFF,   // Speed (1..100)
 			100,            // MaxPower
 			endState & 0xFF,
-			useProfile & 0xFF
+			this._profileBits(port, useProfile)
 		]);
 
 		await this._sendMotorCommand(port, payload, { waitFbk });
@@ -3514,14 +3522,64 @@ export class LegoLPF2 {
 			speed & 0xFF,   // Speed (signed)
 			100,            // MaxPower
 			endState & 0xFF,
-			useProfile & 0xFF
+			this._profileBits(port, useProfile)
 		]);
 
 		await this._sendMotorCommand(port, payload, { waitFbk });
 	}
 
-	async motorStop(port, brake = 0) {
+	// Acceleration / deceleration time of a port (LWP3 SetAccTime 0x05 / SetDecTime 0x06), 0..10000 ms.
+	// The hub keeps it for that port; a motor command uses it only with its UseProfile bit
+	// (bit 0 = acceleration, bit 1 = deceleration). Tacho motors only.
+	async motorRamp(port, kind, ms) {
+		const p = this._resolvePort(port);
+		if (!this._isTachoPort(p)) {
+			throw new Error(`Port ${port}: acceleration / deceleration needs a motor with tacho`);
+		}
+		const decel = String(kind).toLowerCase().startsWith("dec");
+		const t = Math.max(0, Math.min(10000, Math.round(Number(ms) || 0)));
+		await this._sendMotorCommand(p, new Uint8Array([
+			decel ? SUBCMD_SET_DEC_TIME : SUBCMD_SET_ACC_TIME,
+			t & 0xFF, (t >> 8) & 0xFF,
+			0x00                     // profile number
+		]), { waitFbk: false });
+		(this._rampMs ||= {})[p] = { ...(this._rampMs[p] || {}), [decel ? "dec" : "acc"]: t };
+	}
+
+	// A motor with tacho (or a combined port, the hub checks its motors) on this port
+	_isTachoPort(p) {
+		if (this._virtualPorts?.[p]) return true;
+		return this.portInfo?.[p]?.type === "motorTacho";
+	}
+
+	// UseProfile bits for a command: none on a motor without tacho (the hub would refuse the command)
+	_profileBits(port, useProfile) {
+		const bits = (Number(useProfile) || 0) & 0x03;
+		if (!bits) return 0;
+		try { return this._isTachoPort(this._resolvePort(port)) ? bits : 0; } catch { return 0; }
+	}
+
+	async motorStop(port, brake = 0, decel = false) {
 		const value = brake ? 0x7F : 0x00;
+
+		// Ramped stop (tacho motor only, else a plain stop): speed 0 with the deceleration time, then the
+		// float / brake end state once the ramp is over (speed 0 alone keeps the motor holding).
+		// Any new command on the port before then cancels the end state.
+		if (decel) {
+			const p = this._resolvePort(port);
+			if (this._isTachoPort(p)) {
+				await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0x00, 100, 0x02]), { waitFbk: false });
+				const ms = this._rampMs?.[p]?.dec ?? 0;
+				this._rampStopTimers ||= {};
+				this._rampStopTimers[p] = setTimeout(() => {
+					delete this._rampStopTimers[p];
+					this._rampStopSending = true;   // read synchronously by _sendMotorCommand: do not cancel itself
+					this.motorStop(p, brake).catch(() => {});
+					this._rampStopSending = false;
+				}, ms + 50);
+				return;
+			}
+		}
 
 		// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it
 		const payload = this.hubType === 0x84

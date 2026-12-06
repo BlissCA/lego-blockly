@@ -2133,6 +2133,24 @@ const toolbox = {
             },
             {
               "kind": "block",
+              "type": "lpf2_mot_ramp",
+              "inputs": {
+                "PORT": {
+                  "shadow": {
+                    "type": "lpf2_ports",
+                    "fields": { "LPF2PORTS": "A" }
+                  }
+                },
+                "MS": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": { "NUM": 1000 }
+                  }
+                }
+              }
+            },
+            {
+              "kind": "block",
               "type": "lpf2_hubled",
               "inputs": {
                 "COLOR": {

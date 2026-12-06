@@ -2334,7 +2334,28 @@ javascriptGenerator.forBlock["lpf2_mot_stop"] = function (block) {
   shouldStop();
   const dev = deviceManager.getDeviceByName("${dev}");
   if (!dev) throw new Error("Device lost");
-  await dev.motorStop(${port},${brake});
+  await dev.motorStop(${port},${brake},${block.getFieldValue("DEC") === "TRUE"});
+}
+`;
+};
+
+// UseProfile bits of an LPF2 motor block: 1 = acceleration time, 2 = deceleration time
+function lpf2Profile(block) {
+  return (block.getFieldValue("ACC") === "TRUE" ? 1 : 0) | (block.getFieldValue("DEC") === "TRUE" ? 2 : 0);
+}
+
+javascriptGenerator.forBlock["lpf2_mot_ramp"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const port = javascriptGenerator.valueToCode(block, "PORT", javascriptGenerator.ORDER_NONE) || '"A"';
+  const ms   = javascriptGenerator.valueToCode(block, "MS", javascriptGenerator.ORDER_NONE) || "1000";
+  const kind = block.getFieldValue("RAMP") === "dec" ? "dec" : "acc";
+
+  return `
+{
+  shouldStop();
+  const dev = deviceManager.getDeviceByName("${dev}");
+  if (!dev) throw new Error("Device lost");
+  await dev.motorRamp(${port},"${kind}",${ms});
 }
 `;
 };
@@ -2350,7 +2371,7 @@ javascriptGenerator.forBlock["lpf2_mot_speed"] = function (block) {
   shouldStop();
   const dev = deviceManager.getDeviceByName("${dev}");
   if (!dev) throw new Error("Device lost");
-  await dev.motorSpeed(${port},${speed},${maxPwr});
+  await dev.motorSpeed(${port},${speed},${maxPwr},${lpf2Profile(block)});
 }
 `;
 };
@@ -2367,7 +2388,7 @@ javascriptGenerator.forBlock["lpf2_mot_angle"] = function (block) {
   shouldStop();
   const dev = deviceManager.getDeviceByName("${dev}");
   if (!dev) throw new Error("Device lost");
-  await dev.motorAngle(${port},${angle},${speed},${endState});
+  await dev.motorAngle(${port},${angle},${speed},${endState},${lpf2Profile(block)});
 }
 `;
 };
@@ -2384,7 +2405,7 @@ javascriptGenerator.forBlock["lpf2_mot_goto"] = function (block) {
   shouldStop();
   const dev = deviceManager.getDeviceByName("${dev}");
   if (!dev) throw new Error("Device lost");
-  await dev.motorGoto(${port},${pos},${speed},${endState});
+  await dev.motorGoto(${port},${pos},${speed},${endState},${lpf2Profile(block)});
 }
 `;
 };
@@ -2401,7 +2422,7 @@ javascriptGenerator.forBlock["lpf2_mot_time"] = function (block) {
   shouldStop();
   const dev = deviceManager.getDeviceByName("${dev}");
   if (!dev) throw new Error("Device lost");
-  await dev.motorTime(${port},${time},${speed},${endState});
+  await dev.motorTime(${port},${time},${speed},${endState},${lpf2Profile(block)});
 }
 `;
 };

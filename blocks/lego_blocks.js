@@ -2921,7 +2921,7 @@ window.addEventListener("load", () => {
     },
     {
       "type": "lpf2_mot_stop",
-      "message0": "%1 mot %2 stop brake %3",
+      "message0": "%1 mot %2 stop brake %3 dec %4",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -2933,17 +2933,18 @@ window.addEventListener("load", () => {
           "type": "input_value",
           "name": "BRAKE",
           "check": ["Number", "Boolean"]
-        }
+        },
+        { "type": "field_checkbox", "name": "DEC", "checked": false }
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Stop Motor, Brake: 0=FLOAT, >0=BRAKE"
+      "tooltip": "Stop Motor, Brake: 0=FLOAT, >0=BRAKE. dec: slow down with the deceleration time set for this port, then float / brake (tacho motors only; ignored on other motors)."
     },
     {
       "type": "lpf2_mot_speed",
-      "message0": "%1 mot %2 speed %3 max pwr %4",
+      "message0": "%1 mot %2 speed %3 max pwr %4 acc %5 dec %6",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -2968,17 +2969,19 @@ window.addEventListener("load", () => {
             "type": "math_number",
             "fields": { "NUM": 100 }
           }
-        }
+        },
+        { "type": "field_checkbox", "name": "ACC", "checked": false },
+        { "type": "field_checkbox", "name": "DEC", "checked": false }
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Turn ON at constant speed = -100 - +100, 0=HOLD"
+      "tooltip": "Turn ON at constant speed = -100 - +100, 0=HOLD. acc / dec: use the acceleration / deceleration time set for this port (tacho motors only)."
     },
     {
       "type": "lpf2_mot_goto",
-      "message0": "%1 mot %2 pos %3 speed %4 brake %5",
+      "message0": "%1 mot %2 pos %3 speed %4 brake %5 acc %6 dec %7",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3009,16 +3012,18 @@ window.addEventListener("load", () => {
           "name": "ENDSTATE",
           "check": ["Number"],
         },
+        { "type": "field_checkbox", "name": "ACC", "checked": false },
+        { "type": "field_checkbox", "name": "DEC", "checked": false },
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Goto absolute position "
+      "tooltip": "Goto absolute position. acc / dec: use the acceleration / deceleration time set for this port (tacho motors only)."
     },
     {
       "type": "lpf2_mot_angle",
-      "message0": "%1 mot %2 angle %3 speed %4 brake %5",
+      "message0": "%1 mot %2 angle %3 speed %4 brake %5 acc %6 dec %7",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3049,16 +3054,18 @@ window.addEventListener("load", () => {
           "name": "ENDSTATE",
           "check": ["Number"],
         },
+        { "type": "field_checkbox", "name": "ACC", "checked": false },
+        { "type": "field_checkbox", "name": "DEC", "checked": false },
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Goto relative position (degrees) "
+      "tooltip": "Goto relative position (degrees). acc / dec: use the acceleration / deceleration time set for this port (tacho motors only)."
     },
     {
       "type": "lpf2_mot_time",
-      "message0": "%1 mot %2 ms %3 speed %4 brake %5",
+      "message0": "%1 mot %2 ms %3 speed %4 brake %5 acc %6 dec %7",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3089,12 +3096,37 @@ window.addEventListener("load", () => {
           "name": "ENDSTATE",
           "check": ["Number"],
         },
+        { "type": "field_checkbox", "name": "ACC", "checked": false },
+        { "type": "field_checkbox", "name": "DEC", "checked": false },
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "run motor for specified time in milliseconds"
+      "tooltip": "run motor for specified time in milliseconds. acc / dec: use the acceleration / deceleration time set for this port (tacho motors only)."
+    },
+    {
+      "type": "lpf2_mot_ramp",
+      "message0": "%1 mot %2 set %3 time %4 ms",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
+        {
+          "type": "input_value",
+          "name": "PORT",
+          "check": ["Number", "String"]
+        },
+        { "type": "field_dropdown", "name": "RAMP", "options": [["accel", "acc"], ["decel", "dec"]] },
+        {
+          "type": "input_value",
+          "name": "MS",
+          "check": "Number"
+        }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 80,
+      "tooltip": "Acceleration time (0 to full speed) or deceleration time (full speed to 0) of this port, 0 - 10000 ms. Used by the motor blocks with acc / dec checked. Tacho motors only."
     },
     {
       "type": "lpf2_ishandsetkeypressed",
