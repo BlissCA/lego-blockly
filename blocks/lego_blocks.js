@@ -1537,8 +1537,8 @@ window.addEventListener("load", () => {
       "nextStatement": null,
       "colour": 180,
       "tooltip": "Sends the value (text, number, true / false or a list) on this topic to every LEGO Blockly app " +
-                 "open in this browser, this one included. Each app keeps only the latest message of each topic, " +
-                 "and only while its program runs. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
+                 "open in this browser, this one included. Each app keeps the latest message of each topic " +
+                 "with a 'new' flag, and only while its program runs. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
     },
     {
       "type": "topic_has_new",
@@ -1549,7 +1549,7 @@ window.addEventListener("load", () => {
       "inputsInline": true,
       "output": "Boolean",
       "colour": 180,
-      "tooltip": "True when a message arrived on this topic since it was last read. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
+      "tooltip": "True when a message arrived on this topic since it was last read (every message counts, even the same text again). Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
     },
     {
       "type": "topic_read",
@@ -1560,8 +1560,8 @@ window.addEventListener("load", () => {
       "inputsInline": true,
       "output": null,
       "colour": 180,
-      "tooltip": "The latest message on this topic, exactly as sent; it is then removed (the next read gives \"\" " +
-                 "until a new message arrives). \"\" when there is no new message. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
+      "tooltip": "The latest message on this topic, exactly as sent; it stays available (read it again at any time) " +
+                 "and the 'new message' flag is cleared. \"\" when nothing arrived yet. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
     },
     {
       "type": "topic_wait",
@@ -1573,7 +1573,8 @@ window.addEventListener("load", () => {
       "inputsInline": true,
       "output": null,
       "colour": 180,
-      "tooltip": "Waits for a new message on this topic, then reads it (removed, like 'read topic'). " +
+      "tooltip": "Waits for a new message on this topic (returns at once if one is already new), then reads it " +
+                 "(flag cleared, like 'read topic'). " +
                  "Timeout in milliseconds, 0 = wait forever; gives \"\" when the time is up. Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
     },
     {
@@ -1586,7 +1587,7 @@ window.addEventListener("load", () => {
       "previousStatement": null,
       "nextStatement": null,
       "colour": 180,
-      "tooltip": "Throws away the message waiting on this topic (for example before 'wait for topic', " +
+      "tooltip": "Forgets the message of this topic and its 'new' flag (for example before 'wait for topic', " +
                  "to take only a fresh one). Topic: any text (case and spaces at the ends are ignored), not empty, no + or #."
     },
     {
@@ -1595,7 +1596,163 @@ window.addEventListener("load", () => {
       "previousStatement": null,
       "nextStatement": null,
       "colour": 180,
-      "tooltip": "Throws away every message waiting in this app."
+      "tooltip": "Forgets the messages of every topic in this app."
+    },
+
+    // ---------------- MQTT (mqttClient.js) ----------------
+    {
+      "type": "mqtt_connect",
+      "message0": "MQTT connect to %1 user %2 optional %3",
+      "args0": [
+        { "type": "input_value", "name": "ADDRESS" },
+        { "type": "input_value", "name": "USER" },
+        { "type": "field_checkbox", "name": "OPTIONAL", "checked": false }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 200,
+      "extensions": ["mqtt_connect_menu"],
+      "tooltip": "Connects to an MQTT server over WebSocket (wss://host:port) and waits for it (10 s at most). " +
+                 "Already connected to this server with this user: done at once. The password is asked once " +
+                 "(empty user = no login); right-click to forget the saved passwords. Fails = program stopped, " +
+                 "unless 'optional': then the program goes on (reported once), publish does nothing while not connected, " +
+                 "and a lost connection is restored in the background. The connection stays open after the program."
+    },
+    {
+      "type": "mqtt_disconnect",
+      "message0": "MQTT disconnect",
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 200,
+      "tooltip": "Closes the connection to the MQTT server."
+    },
+    {
+      "type": "mqtt_connected",
+      "message0": "MQTT connected?",
+      "output": "Boolean",
+      "colour": 200,
+      "tooltip": "True while the app is connected to the MQTT server."
+    },
+    {
+      "type": "mqtt_subscribe",
+      "message0": "MQTT subscribe to %1",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 200,
+      "tooltip": "Receive the messages of this topic from now on. + = any one level (home/+/state), # = every level " +
+                 "below (zigbee2mqtt/#). Each message is kept under its real topic. A retained value (the current state " +
+                 "of a device) arrives right away and counts as new. Every Run starts with no subscriptions."
+    },
+    {
+      "type": "mqtt_unsubscribe",
+      "message0": "MQTT unsubscribe from %1",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 200,
+      "tooltip": "Stop receiving this topic (the same text as in 'subscribe'). The values already received stay."
+    },
+    {
+      "type": "mqtt_publish",
+      "message0": "MQTT publish %1 on topic %2 retain %3",
+      "args0": [
+        { "type": "input_value", "name": "PAYLOAD" },
+        { "type": "input_value", "name": "TOPIC" },
+        { "type": "field_checkbox", "name": "RETAIN", "checked": false }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 200,
+      "tooltip": "Sends the value on this topic. Text as is, numbers and true / false as text, lists as JSON. " +
+                 "Retain: the server keeps it as the topic's current value for later subscribers. " +
+                 "Does nothing while an optional connection is down (never sent later). Topic: exact text (case-sensitive), no + or #."
+    },
+    {
+      "type": "mqtt_has_new",
+      "message0": "MQTT new message on %1 ?",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "output": "Boolean",
+      "colour": 200,
+      "tooltip": "True when a message arrived on this topic since it was last read (every message counts, even the " +
+                 "same value again: a button pressed twice). Topic: exact text (case-sensitive), no + or #."
+    },
+    {
+      "type": "mqtt_read",
+      "message0": "MQTT read %1",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "output": null,
+      "colour": 200,
+      "tooltip": "The latest value of this topic (a number when the text is a number); it stays available and the " +
+                 "'new message' flag is cleared. \"\" when nothing arrived yet. Topic: exact text (case-sensitive), no + or #."
+    },
+    {
+      "type": "mqtt_wait",
+      "message0": "MQTT wait for %1 timeout %2 ms",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" },
+        { "type": "input_value", "name": "MS", "check": "Number" }
+      ],
+      "inputsInline": true,
+      "output": null,
+      "colour": 200,
+      "tooltip": "Waits for a new message on this topic (returns at once if one is already new), then reads it " +
+                 "(flag cleared). Timeout in milliseconds, 0 = wait forever; gives \"\" when the time is up. Topic: exact text (case-sensitive), no + or #."
+    },
+    {
+      "type": "mqtt_last_topic",
+      "message0": "MQTT last topic received",
+      "output": "String",
+      "colour": 200,
+      "tooltip": "The topic of the latest message received (useful with a + or # subscription); \"\" before any."
+    },
+    {
+      "type": "mqtt_json_field",
+      "message0": "get field %1 from JSON %2",
+      "args0": [
+        { "type": "input_value", "name": "FIELD" },
+        { "type": "input_value", "name": "JSON" }
+      ],
+      "inputsInline": true,
+      "output": null,
+      "colour": 200,
+      "tooltip": "One field of a JSON text, for example 'temperature' from {\"temperature\":21.5} gives 21.5. " +
+                 "Inner fields with dots: color.x; list items by number from 0: items.0. " +
+                 "\"\" when the field is missing or the text is not JSON."
+    },
+    {
+      "type": "mqtt_clear",
+      "message0": "MQTT clear topic %1",
+      "args0": [
+        { "type": "input_value", "name": "TOPIC" }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 200,
+      "tooltip": "Forgets the value of this topic and its 'new' flag. Topic: exact text (case-sensitive), no + or #."
+    },
+    {
+      "type": "mqtt_clear_all",
+      "message0": "MQTT clear all topics",
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 200,
+      "tooltip": "Forgets the values of every MQTT topic received."
     },
 
     {
@@ -8768,69 +8925,19 @@ Blockly.JavaScript.forBlock['math_number_constrained'] = Blockly.JavaScript.forB
 
 
 
-/* NOT USING MQTT FOR NOW SINCE IT REQUIRES WSS SECURE CONNECTION WHICH IS HARD TO SETUP LOCALLY. MAY RECONSIDER IN THE FUTURE IF THERE'S A GOOD USE CASE FOR IT.
-// ---------------- MQTT BLOCKS ----------------
-
-Blockly.Blocks["mqtt_config"] = {
-  init: function () {
-    this.appendDummyInput()
-      .appendField("MQTT connect to")
-      .appendField(new Blockly.FieldTextInput("192.168.1.10"), "HOST")
-      .appendField("port")
-      .appendField(new Blockly.FieldNumber(9001, 1, 65535), "PORT");
-
-    this.appendDummyInput()
-      .appendField("username")
-      .appendField(new Blockly.FieldTextInput(""), "USERNAME");
-
-    this.appendDummyInput()
-      .appendField("password")
-      .appendField(new Blockly.FieldPassword(""), "PASSWORD");
-
-    this.appendDummyInput()
-      .appendField("TLS")
-      .appendField(new Blockly.FieldCheckbox("FALSE"), "TLS");
-
-    this.setPreviousStatement(true);
-    this.setNextStatement(true);
-    this.setColour(230);
-  }
-};
-
-Blockly.Blocks["mqtt_publish"] = {
-  init: function () {
-    this.appendDummyInput()
-      .appendField("MQTT publish topic")
-      .appendField(new Blockly.FieldTextInput("robot/status"), "TOPIC");
-    this.appendValueInput("MSG")
-      .setCheck("String")
-      .appendField("message");
-    this.setPreviousStatement(true);
-    this.setNextStatement(true);
-    this.setColour(230);
-  }
-};
-
-Blockly.Blocks["mqtt_subscribe"] = {
-  init: function () {
-    this.appendDummyInput()
-      .appendField("MQTT subscribe topic")
-      .appendField(new Blockly.FieldTextInput("robot/cmd"), "TOPIC");
-    this.setPreviousStatement(true);
-    this.setNextStatement(true);
-    this.setColour(230);
-  }
-};
-
-Blockly.Blocks["mqtt_on_message"] = {
-  init: function () {
-    this.appendDummyInput()
-      .appendField("when MQTT message on topic")
-      .appendField(new Blockly.FieldTextInput("robot/cmd"), "TOPIC");
-    this.appendStatementInput("DO")
-      .setCheck(null)
-      .appendField("do");
-    this.setColour(230);
-  }
-};
-*/
+// ---------------- MQTT connect block: right-click "Forget saved MQTT passwords" ----------------
+if (!Blockly.Extensions.isRegistered("mqtt_connect_menu")) {
+  Blockly.Extensions.registerMixin("mqtt_connect_menu", {
+    customContextMenu: function (options) {
+      if (this.isInFlyout) return;
+      options.push({
+        text: "Forget saved MQTT passwords",
+        enabled: true,
+        callback: () => {
+          const n = window.mqttClient?.forgetPasswords?.() ?? 0;
+          window.logStatus?.(n ? `MQTT: ${n} saved password(s) forgotten` : "MQTT: no saved password");
+        }
+      });
+    }
+  });
+}

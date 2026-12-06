@@ -197,22 +197,6 @@ const toolbox = {
         },
         {
           "kind": "category",
-          "name": "Messaging",
-          "contents": [
-            { "kind": "block", "type": "topic_publish", "inputs": {
-                "PAYLOAD": { "shadow": { "type": "text", "fields": { "TEXT": "Run" } } },
-                "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
-            { "kind": "block", "type": "topic_has_new", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
-            { "kind": "block", "type": "topic_read", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
-            { "kind": "block", "type": "topic_wait", "inputs": {
-                "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } },
-                "MS": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } } } },
-            { "kind": "block", "type": "topic_clear", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
-            { "kind": "block", "type": "topic_clear_all" }
-          ]
-        },
-        {
-          "kind": "category",
           "name": "Interactive Control",
           "contents": [
             { "kind": "block", "type": "lego_button_event" },
@@ -391,6 +375,59 @@ const toolbox = {
             }
           ]
         }        
+      ]
+    },
+
+    {
+      "kind": "category",
+      "name": "Messaging",
+      "colour": "200",
+      "contents": [
+        {
+          "kind": "category",
+          "name": "Between apps",
+          "colour": "180",
+          "contents": [
+            { "kind": "block", "type": "topic_publish", "inputs": {
+                "PAYLOAD": { "shadow": { "type": "text", "fields": { "TEXT": "Run" } } },
+                "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
+            { "kind": "block", "type": "topic_has_new", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
+            { "kind": "block", "type": "topic_read", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
+            { "kind": "block", "type": "topic_wait", "inputs": {
+                "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } },
+                "MS": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } } } },
+            { "kind": "block", "type": "topic_clear", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "msg" } } } } },
+            { "kind": "block", "type": "topic_clear_all" }
+          ]
+        },
+        {
+          "kind": "category",
+          "name": "MQTT",
+          "colour": "200",
+          "contents": [
+            { "kind": "block", "type": "mqtt_connect", "inputs": {
+                "ADDRESS": { "shadow": { "type": "text", "fields": { "TEXT": "wss://homeassistant.local:8884" } } },
+                "USER": { "shadow": { "type": "text", "fields": { "TEXT": "" } } } } },
+            { "kind": "block", "type": "mqtt_connected" },
+            { "kind": "block", "type": "mqtt_disconnect" },
+            { "kind": "block", "type": "mqtt_subscribe", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "lego/#" } } } } },
+            { "kind": "block", "type": "mqtt_unsubscribe", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "lego/#" } } } } },
+            { "kind": "block", "type": "mqtt_publish", "inputs": {
+                "PAYLOAD": { "shadow": { "type": "text", "fields": { "TEXT": "Run" } } },
+                "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "lego/msg" } } } } },
+            { "kind": "block", "type": "mqtt_has_new", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "lego/msg" } } } } },
+            { "kind": "block", "type": "mqtt_read", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "lego/msg" } } } } },
+            { "kind": "block", "type": "mqtt_wait", "inputs": {
+                "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "lego/msg" } } },
+                "MS": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } } } },
+            { "kind": "block", "type": "mqtt_last_topic" },
+            { "kind": "block", "type": "mqtt_json_field", "inputs": {
+                "FIELD": { "shadow": { "type": "text", "fields": { "TEXT": "temperature" } } },
+                "JSON": { "shadow": { "type": "text", "fields": { "TEXT": "{\"temperature\":21.5}" } } } } },
+            { "kind": "block", "type": "mqtt_clear", "inputs": { "TOPIC": { "shadow": { "type": "text", "fields": { "TEXT": "lego/msg" } } } } },
+            { "kind": "block", "type": "mqtt_clear_all" }
+          ]
+        }
       ]
     },
 
@@ -3834,31 +3871,6 @@ const toolbox = {
     }
     */
 
-    /*
-    {
-      "kind": "category",
-      "name": "MQTT",
-      "colour": 230,
-      "contents": [
-        {
-          "kind": "block",
-          "type": "mqtt_config"
-        },
-        {
-          "kind": "block",
-          "type": "mqtt_publish"
-        },
-        {
-          "kind": "block",
-          "type": "mqtt_subscribe"
-        },
-        {
-          "kind": "block",
-          "type": "mqtt_on_message"
-        }
-
-      ]
-    } */
    
       /*     {
       "kind": "category",

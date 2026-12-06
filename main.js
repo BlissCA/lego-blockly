@@ -1,7 +1,6 @@
 // Blockly is loaded globally from blockly.min.js
 const javascriptGenerator = Blockly.JavaScript;
 
-// import "./mqttClient.js";
 // import "./field_password.js"; // (used by MQTT blocks)
 
 // Custom blocks + generators
@@ -36,6 +35,9 @@ import "./device/deviceManager.js";
 
 // Messages between apps (topics)
 import "./topicBus.js";
+
+// MQTT client (Messaging -> MQTT blocks)
+import "./mqttClient.js";
 
 let currentProjectName = "lego-project";
 let currentProjectFileHandle = null;
@@ -1089,6 +1091,7 @@ window.updateBlockDisplay = function(blockId, value) {
 function onProgramFinished() {
   window.isProgramRunning = false;
   window.topicBus?.programEnded();   // topics: stop collecting unless a task still runs
+  window.mqttClient?.programEnded();   // MQTT: unsubscribe unless a task still runs
 
   const btn = document.getElementById("runBtn");
   btn.classList.remove("running");
@@ -1217,6 +1220,7 @@ document.getElementById("runBtn").onclick = async () => {
   window.stopRequested = false;
   window.deviceManager.clearOptional?.();
   window.topicBus?.start();   // topics: collect from now on, every slot empty
+  window.mqttClient?.start();   // MQTT: no subscriptions, no values (the connection stays)
 
   // 2. Wrap the generated code in an async IIFE
   const asyncWrapper = new Function(
@@ -1269,6 +1273,7 @@ document.getElementById("stopBtn").onclick = async () => {
   NamedTask.stopAll();
   NamedEventTimer.cancelAll();
   window.topicBus?.stop();   // topics: every slot empty, collecting stops
+  window.mqttClient?.stop();   // MQTT: unsubscribe, every value forgotten (the connection stays)
 
   logStatus("Stopping all Devices...");
 
@@ -1330,7 +1335,6 @@ document.getElementById("stopBtn").onclick = async () => {
 
   logStatus("Stopping program...");
 
-  // mqttClient.stop();
   logStatus("Program stopped (devices remain connected).");
 
   window.isProgramRunning = false;

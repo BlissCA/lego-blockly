@@ -31,9 +31,9 @@
        Optional: if it fails to load, Blockly's own copy / paste (same tab only) still works. -->
   <script src="https://unpkg.com/@blockly/plugin-cross-tab-copy-paste@8.0.8/dist/index.js"></script>
 
-  <!-- CANCEL Loading MQTT.js for now since it requires WSS secure connection
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
-  -->
+  <!-- MQTT.js (global `mqtt`) for the Messaging -> MQTT blocks (mqttClient.js).
+       Optional: if it fails to load, only the MQTT connect block fails ("MQTT library not loaded"). -->
+  <script src="https://unpkg.com/mqtt@5.16.1/dist/mqtt.min.js"></script>
 
 </head>
 

@@ -253,7 +253,8 @@ dialog {
   margin: 0 0 10px 0;
 }
 
-.dialog-content input[type="text"] {
+.dialog-content input[type="text"],
+.dialog-content input[type="password"] {
   width: 100%;
   box-sizing: border-box;
   padding: 6px 8px;

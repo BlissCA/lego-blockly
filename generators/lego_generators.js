@@ -4364,61 +4364,61 @@ javascriptGenerator.forBlock['format_number'] = function(block) {
 };
 
 
-/* NOT USING MQTT FOR NOW SINCE IT REQUIRES WSS SECURE CONNECTION WHICH IS HARD TO SETUP LOCALLY. MAY RECONSIDER IN THE FUTURE IF THERE'S A GOOD USE CASE FOR IT.
-// ---------------- MQTT GENERATORS ----------------
-javascriptGenerator.forBlock["mqtt_config"] = function (block) {
-  const host = block.getFieldValue("HOST");
-  const port = block.getFieldValue("PORT");
-  const tls = block.getFieldValue("TLS") === "TRUE";
-  const username = block.getFieldValue("USERNAME");
-  const password = block.getFieldValue("PASSWORD");
-
-  const code = `
-try {
-  await mqttClient.connect({
-    host: "${host}",
-    port: ${port},
-    useTls: ${tls},
-    username: "${username}",
-    password: "${password}"
-  });
-} catch (e) {
-  logStatus("MQTT connection failed: " + e);
+// ---------------- MQTT (mqttClient.js) ----------------
+function mqttValue(block, name, fallback = '""') {
+  return javascriptGenerator.valueToCode(block, name, javascriptGenerator.ORDER_NONE) || fallback;
 }
-`;
-  return code;
+
+javascriptGenerator.forBlock["mqtt_connect"] = function (block) {
+  const optional = block.getFieldValue("OPTIONAL") === "TRUE";
+  return `shouldStop();\nawait window.mqttClient.connect(${mqttValue(block, "ADDRESS")}, ${mqttValue(block, "USER")}, ${optional});\n`;
 };
 
-javascriptGenerator.forBlock["mqtt_publish"] = function (block) {
-  const topic = block.getFieldValue("TOPIC");
-  const msg = javascriptGenerator.valueToCode(block, "MSG", javascriptGenerator.ORDER_NONE) || '""';
+javascriptGenerator.forBlock["mqtt_disconnect"] = function (block) {
+  return `window.mqttClient.disconnect();\n`;
+};
 
-  const code = `
-await mqttClient.publish("${topic}", String(${msg}));
-`;
-  return code;
+javascriptGenerator.forBlock["mqtt_connected"] = function (block) {
+  return [`window.mqttClient.isConnected()`, javascriptGenerator.ORDER_FUNCTION_CALL];
 };
 
 javascriptGenerator.forBlock["mqtt_subscribe"] = function (block) {
-  const topic = block.getFieldValue("TOPIC");
-
-  const code = `
-await mqttClient.subscribe("${topic}");
-`;
-  return code;
+  return `shouldStop();\nawait window.mqttClient.subscribe(${mqttValue(block, "TOPIC")});\n`;
 };
 
-javascriptGenerator.forBlock["mqtt_on_message"] = function (block) {
-  const topic = block.getFieldValue("TOPIC");
-  const statements = javascriptGenerator.statementToCode(block, "DO");
-
-  const code = `
-mqttClient.onMessage("${topic}", async (topic, payload) => {
-  const MQTT_TOPIC = topic;
-  const MQTT_PAYLOAD = payload;
-  ${statements}
-});
-`;
-  return code;
+javascriptGenerator.forBlock["mqtt_unsubscribe"] = function (block) {
+  return `window.mqttClient.unsubscribe(${mqttValue(block, "TOPIC")});\n`;
 };
-*/
+
+javascriptGenerator.forBlock["mqtt_publish"] = function (block) {
+  const retain = block.getFieldValue("RETAIN") === "TRUE";
+  return `shouldStop();\nwindow.mqttClient.publish(${mqttValue(block, "TOPIC")}, ${mqttValue(block, "PAYLOAD")}, ${retain});\n`;
+};
+
+javascriptGenerator.forBlock["mqtt_has_new"] = function (block) {
+  return [`window.mqttClient.hasNew(${mqttValue(block, "TOPIC")})`, javascriptGenerator.ORDER_FUNCTION_CALL];
+};
+
+javascriptGenerator.forBlock["mqtt_read"] = function (block) {
+  return [`window.mqttClient.read(${mqttValue(block, "TOPIC")})`, javascriptGenerator.ORDER_FUNCTION_CALL];
+};
+
+javascriptGenerator.forBlock["mqtt_wait"] = function (block) {
+  return [`(await window.mqttClient.waitFor(${mqttValue(block, "TOPIC")}, ${mqttValue(block, "MS", "0")}))`, javascriptGenerator.ORDER_ATOMIC];
+};
+
+javascriptGenerator.forBlock["mqtt_last_topic"] = function (block) {
+  return [`window.mqttClient.lastTopic()`, javascriptGenerator.ORDER_FUNCTION_CALL];
+};
+
+javascriptGenerator.forBlock["mqtt_json_field"] = function (block) {
+  return [`window.mqttClient.jsonField(${mqttValue(block, "JSON")}, ${mqttValue(block, "FIELD")})`, javascriptGenerator.ORDER_FUNCTION_CALL];
+};
+
+javascriptGenerator.forBlock["mqtt_clear"] = function (block) {
+  return `window.mqttClient.clear(${mqttValue(block, "TOPIC")});\n`;
+};
+
+javascriptGenerator.forBlock["mqtt_clear_all"] = function (block) {
+  return `window.mqttClient.clearAll();\n`;
+};

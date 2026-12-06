@@ -10,6 +10,7 @@ const ASSETS = [
   "./index.html",
   "./main.js",
   "./topicBus.js",
+  "./mqttClient.js",
   "./styles.css",
   "./manifest.json",
 
