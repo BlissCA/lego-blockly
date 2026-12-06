@@ -3565,12 +3565,13 @@ export class LegoLPF2 {
 		return this.portInfo?.[p]?.type === "motorTacho";
 	}
 
-	// The hub's acceleration ramp starts from its own speed reference, which only the speed commands move:
-	// a stop by power / direct mode (float, brake, STOP, power block) leaves it at the old speed, and the
-	// next speed command with "acc" then jumps at once (owner: full speed at once after a plain stop or STOP).
-	// Sending StartSpeed 0 (max power 0) just before the float did not help. So the port is marked
-	// (_rampStale) and the next command with "acc" is preceded by a real StartSpeed 0 (no profile),
-	// given 100 ms to run (the motor is normally at rest then: holding it at 0 is harmless).
+	// The hub's acceleration ramp starts from its own speed reference, which only the speed commands WITH a
+	// profile bit move: a stop by power / direct mode (float, brake, STOP, power block) leaves it at the old
+	// speed, and the next speed command with "acc" then jumps at once (owner: full speed at once after a
+	// plain stop or STOP). StartSpeed 0 without profile (with max power 0 or 100) did not help. Owner's test
+	// that works: decel time 0, then StartSpeed 0 / max power 0 with the decel bit (the reference drops to 0
+	// at once, no power: the motor coasts). So the port is marked (_rampStale) and the next command with
+	// "acc" is preceded by that, then the decel time is set back.
 	_markRampStale(port) {
 		try {
 			const p = this._resolvePort(port);
@@ -3586,8 +3587,14 @@ export class LegoLPF2 {
 		const stale = this._rampStale[p] !== false;
 		this._rampStale[p] = false;
 		if (!(bits & 0x01) || !stale) return;
-		await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0x00, 100, 0x00]), { waitFbk: false });
-		await new Promise(r => setTimeout(r, 100));
+		const setDec = ms => this._sendMotorCommand(p, new Uint8Array([SUBCMD_SET_DEC_TIME, ms & 0xFF, (ms >> 8) & 0xFF, 0x00]), { waitFbk: false });
+		await setDec(0);
+		await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0x00, 0x00, 0x02]), { waitFbk: false });
+		await new Promise(r => setTimeout(r, 50));
+		// Decel time back to the one this app set; unknown (not set since connecting): stays 0
+		const dec = this._rampMs?.[p]?.dec;
+		if (dec) await setDec(dec);
+		else (this._rampMs ||= {})[p] = { ...(this._rampMs[p] || {}), dec: 0 };
 	}
 
 	// UseProfile bits for a command: none on a motor without tacho (the hub would refuse the command)
