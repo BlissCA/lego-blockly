@@ -295,7 +295,8 @@ javascriptGenerator.forBlock["lego_wait_time"] = function (block) {
 
   return `
 shouldStop();
-await new Promise(r => setTimeout(r, ${secs} * 1000));
+await window.programSleep((${secs}) * 1000);
+shouldStop();
 `;
 };
 
@@ -1623,7 +1624,8 @@ async function ${funcName}() {
 javascriptGenerator.forBlock['task_sleep'] = function(block) {
   const ms = block.getFieldValue('MS');
   return `
-await new Promise(resolve => setTimeout(resolve, ${ms}));
+await window.programSleep(${ms});
+shouldStop();
 `;
 };
 

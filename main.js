@@ -623,6 +623,25 @@ window.shouldStop = () => {
   }
 };
 
+// Each Run gets a number: a stopped program still inside a block (a wait, a motor move) when Run is
+// pressed again must not go on with the new Run once the stop flag is cleared (two programs then drove
+// the same motors). Its own shouldStop (passed to the generated code) throws once a newer Run started.
+let runGeneration = 0;
+let runPending = false;   // Run clicked, waiting for the stopped program to end
+
+// Wait blocks: one timer for the whole time, ended at once by STOP (wakeProgramSleeps).
+// One long timer, not a poll: Chrome throttles chained short timers hard in background windows.
+const programSleeps = new Set();
+window.programSleep = (ms) => new Promise(resolve => {
+  const s = { resolve, timer: null };
+  s.timer = setTimeout(() => { programSleeps.delete(s); resolve(); }, Math.max(0, Number(ms) || 0));
+  programSleeps.add(s);
+});
+function wakeProgramSleeps() {
+  for (const s of programSleeps) { clearTimeout(s.timer); s.resolve(); }
+  programSleeps.clear();
+}
+
 // ---------------- helper to update the UI Project Name field ----------------
 function updateProjectNameField() {
   const prefix = isDirty ? "● " : "";
@@ -1088,7 +1107,8 @@ window.updateBlockDisplay = function(blockId, value) {
   block.setFieldValue(formatted, "DISPLAY_FIELD");
 };
 
-function onProgramFinished() {
+// stopped: ended by STOP ("Program stopped" is already in the Status panel)
+function onProgramFinished(stopped = false) {
   window.isProgramRunning = false;
   window.topicBus?.programEnded();   // topics: stop collecting unless a task still runs
   window.mqttClient?.programEnded();   // MQTT: unsubscribe unless a task still runs
@@ -1096,7 +1116,7 @@ function onProgramFinished() {
   const btn = document.getElementById("runBtn");
   btn.classList.remove("running");
 
-  logStatus("Program finished.");
+  if (!stopped) logStatus("Program finished.");
 }
 
 window.highlightBlock = function(id) {
@@ -1153,10 +1173,24 @@ window.highlightBlock = function(id) {
 // ---------------- RUN PROGRAM ----------------
 
 document.getElementById("runBtn").onclick = async () => {
-  if (window.isProgramRunning) {
+  if (window.isProgramRunning || runPending) {
     console.log("Program already running — ignoring Run click.");
     logStatus("Program already running...  Press stop then Run again...");
     return;
+  }
+
+  // A stopped program (or one of its tasks) may still be inside a block: let it end first (2 s at most;
+  // the stop flag is still set, so it throws at its next block)
+  const stillRunning = () => currentExecution || Object.values(window.NamedTaskState || {}).some(s => s?.running);
+  if (stillRunning()) {
+    runPending = true;
+    try {
+      const t0 = performance.now();
+      while (stillRunning() && performance.now() - t0 < 2000) await new Promise(r => setTimeout(r, 20));
+      if (stillRunning()) console.warn("Run: the stopped program has not ended yet; it will stop at its next block.");
+    } finally {
+      runPending = false;
+    }
   }
 
   for (const dev of window.deviceManager.devices) {
@@ -1234,31 +1268,42 @@ document.getElementById("runBtn").onclick = async () => {
     `
   );
 
+  const myRun = ++runGeneration;
+  const isCurrentRun = () => myRun === runGeneration;
+  const runShouldStop = () => {
+    if (window.stopRequested || !isCurrentRun()) throw new Error("Program stopped");
+  };
+
+  let exec = null;
   try {
     // 3. Execute the wrapped async program
-    currentExecution = asyncWrapper(
+    exec = asyncWrapper(
       name => window.getDeviceByName(name),
       window.deviceManager,
-      window.shouldStop
+      runShouldStop
     );
+    currentExecution = exec;
 
-    await currentExecution;
+    await exec;
 
 //    if (!window.stopRequested) {
 //      logStatus("Program finished.");
 //    }
 
   } catch (err) {
-    if (!window.stopRequested) {
+    // an older Run ending late stays silent (it must not stop the tasks of the new one)
+    if (!window.stopRequested && isCurrentRun()) {
       logStatus(err);
       console.error(err);
       NamedTask.stopAll();
       NamedEventTimer.cancelAll();
     }
   } finally {
-    currentExecution = null;
-    onProgramFinished();
-    workspace.highlightBlock(null);
+    if (currentExecution === exec) currentExecution = null;
+    if (isCurrentRun()) {
+      onProgramFinished(window.stopRequested);
+      workspace.highlightBlock(null);
+    }
   }
 };
 
@@ -1270,6 +1315,7 @@ document.getElementById("stopBtn").onclick = async () => {
   // Tasks may still run after the main flow ended ("Program finished"): STOP must stop them too, waits included
   const tasksRunning = Object.values(window.NamedTaskState || {}).some(s => s?.running);
   if (window.isProgramRunning || tasksRunning) window.stopRequested = true;
+  wakeProgramSleeps();   // wait blocks end now (they see the stop)
   NamedTask.stopAll();
   NamedEventTimer.cancelAll();
   window.topicBus?.stop();   // topics: every slot empty, collecting stops
