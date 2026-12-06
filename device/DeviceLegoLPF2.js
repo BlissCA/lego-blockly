@@ -3552,6 +3552,14 @@ export class LegoLPF2 {
 		return this.portInfo?.[p]?.type === "motorTacho";
 	}
 
+	// The hub's acceleration ramp starts from its own speed reference, which only the speed commands move:
+	// a stop by power / direct mode (float, brake, STOP) leaves it at the old speed, and the next speed
+	// command with "acc" then jumps at once (owner: after STOP the motor went straight to full speed).
+	// StartSpeed 0 with max power 0 and no profile sets the reference to 0 without driving the motor.
+	_rampRefZero(port) {
+		return this._sendMotorCommand(port, new Uint8Array([SUBCMD_START_SPEED, 0x00, 0x00, 0x00]), { waitFbk: false });
+	}
+
 	// UseProfile bits for a command: none on a motor without tacho (the hub would refuse the command)
 	_profileBits(port, useProfile) {
 		const bits = (Number(useProfile) || 0) & 0x03;
@@ -3581,6 +3589,12 @@ export class LegoLPF2 {
 			}
 		}
 
+		// tacho motor: ramp reference back to 0 first (see _rampRefZero)
+		try {
+			const p = this._resolvePort(port);
+			if (this.portInfo?.[p]?.type === "motorTacho") await this._rampRefZero(p);
+		} catch {}
+
 		// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it
 		const payload = this.hubType === 0x84
 			? new Uint8Array([SUBCMD_START_POWER, value])
@@ -3602,6 +3616,7 @@ export class LegoLPF2 {
 			for (const key of ["A", "B", "C"]) {
 				const port = this.userPortMap[key];
 				if (port == null || !this.portInfo[port]) continue;
+				if (this.portInfo[port].type === "motorTacho") this._rampRefZero(port).catch(() => {});
 				this._sendMotorCommand(port, new Uint8Array([SUBCMD_START_POWER, 0x00]), { waitFbk: false })
 					.catch(() => {});
 			}
@@ -3631,7 +3646,8 @@ export class LegoLPF2 {
 				0x00   // float
 			]);
 
-			// Fire-and-forget, no await
+			// Fire-and-forget, no await (the write queue keeps the order)
+			if (info.type === "motorTacho") this._rampRefZero(port).catch(() => {});
 			this._sendMotorCommand(port, payload, { waitFbk: false });
 		}
 	}
