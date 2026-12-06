@@ -3419,6 +3419,7 @@ export class LegoLPF2 {
 			? new Uint8Array([SUBCMD_START_POWER, power & 0xFF])
 			: new Uint8Array([SUBCMD_START_POWER, power & 0xFF, 0x00 /* profile */]);
 
+		this._markRampStale(port);   // power bypasses the hub's speed ramp
 		await this._sendMotorCommand(port, payload, { waitFbk: false });
 	}
 
@@ -3426,11 +3427,14 @@ export class LegoLPF2 {
 		speed = Math.max(-100, Math.min(100, speed | 0));
 		maxPower = Math.max(0, Math.min(100, maxPower | 0));
 
+		const bits = this._profileBits(port, useProfile);
+		await this._primeRamp(port, bits);   // after a float / brake / power stop: see _markRampStale
+
 		const payload = new Uint8Array([
 			SUBCMD_START_SPEED,
 			speed & 0xFF,
 			maxPower & 0xFF,
-			this._profileBits(port, useProfile)
+			bits
 		]);
 
 		await this._sendMotorCommand(port, payload, { waitFbk: false });
@@ -3439,6 +3443,9 @@ export class LegoLPF2 {
 	async motorAngle(port, angle, speed, endState = 0x00, useProfile = 0x00, waitFbk = true) {
 		const a = angle | 0;
 		speed = Math.max(-100, Math.min(100, speed | 0));
+
+		const bits = this._profileBits(port, useProfile);
+		await this._primeRamp(port, bits);   // after a float / brake / power stop: see _markRampStale
 
 		const payload = new Uint8Array([
 			SUBCMD_START_SPEED_FOR_DEGREES,
@@ -3452,7 +3459,7 @@ export class LegoLPF2 {
 			speed & 0xFF,   // signed speed
 			100,            // MaxPower
 			endState & 0xFF,
-			this._profileBits(port, useProfile)
+			bits
 		]);
 
 		await this._sendMotorCommand(port, payload, { waitFbk });
@@ -3474,6 +3481,9 @@ export class LegoLPF2 {
 
 		const p = position | 0;
 
+		const bits = this._profileBits(port, useProfile);
+		await this._primeRamp(port, bits);   // after a float / brake / power stop: see _markRampStale
+
 		const payload = new Uint8Array([
 			SUBCMD_GOTO_ABS_POS,
 
@@ -3486,7 +3496,7 @@ export class LegoLPF2 {
 			speed & 0xFF,   // Speed (1..100)
 			100,            // MaxPower
 			endState & 0xFF,
-			this._profileBits(port, useProfile)
+			bits
 		]);
 
 		await this._sendMotorCommand(port, payload, { waitFbk });
@@ -3512,6 +3522,9 @@ export class LegoLPF2 {
 		const t = ms | 0;
 		speed = Math.max(-100, Math.min(100, speed | 0));
 
+		const bits = this._profileBits(port, useProfile);
+		await this._primeRamp(port, bits);   // after a float / brake / power stop: see _markRampStale
+
 		const payload = new Uint8Array([
 			SUBCMD_START_SPEED_FOR_TIME,
 
@@ -3522,7 +3535,7 @@ export class LegoLPF2 {
 			speed & 0xFF,   // Speed (signed)
 			100,            // MaxPower
 			endState & 0xFF,
-			this._profileBits(port, useProfile)
+			bits
 		]);
 
 		await this._sendMotorCommand(port, payload, { waitFbk });
@@ -3553,11 +3566,28 @@ export class LegoLPF2 {
 	}
 
 	// The hub's acceleration ramp starts from its own speed reference, which only the speed commands move:
-	// a stop by power / direct mode (float, brake, STOP) leaves it at the old speed, and the next speed
-	// command with "acc" then jumps at once (owner: after STOP the motor went straight to full speed).
-	// StartSpeed 0 with max power 0 and no profile sets the reference to 0 without driving the motor.
-	_rampRefZero(port) {
-		return this._sendMotorCommand(port, new Uint8Array([SUBCMD_START_SPEED, 0x00, 0x00, 0x00]), { waitFbk: false });
+	// a stop by power / direct mode (float, brake, STOP, power block) leaves it at the old speed, and the
+	// next speed command with "acc" then jumps at once (owner: full speed at once after a plain stop or STOP).
+	// Sending StartSpeed 0 (max power 0) just before the float did not help. So the port is marked
+	// (_rampStale) and the next command with "acc" is preceded by a real StartSpeed 0 (no profile),
+	// given 100 ms to run (the motor is normally at rest then: holding it at 0 is harmless).
+	_markRampStale(port) {
+		try {
+			const p = this._resolvePort(port);
+			if (this._isTachoPort(p)) (this._rampStale ||= {})[p] = true;
+		} catch {}
+	}
+
+	// Unknown (first command after connecting: the hub keeps its state) counts as stale.
+	// Any speed command sets the reference again, so it clears the mark.
+	async _primeRamp(port, bits) {
+		const p = this._resolvePort(port);
+		this._rampStale ||= {};
+		const stale = this._rampStale[p] !== false;
+		this._rampStale[p] = false;
+		if (!(bits & 0x01) || !stale) return;
+		await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0x00, 100, 0x00]), { waitFbk: false });
+		await new Promise(r => setTimeout(r, 100));
 	}
 
 	// UseProfile bits for a command: none on a motor without tacho (the hub would refuse the command)
@@ -3567,7 +3597,8 @@ export class LegoLPF2 {
 		try { return this._isTachoPort(this._resolvePort(port)) ? bits : 0; } catch { return 0; }
 	}
 
-	async motorStop(port, brake = 0, decel = false) {
+	// keepRef (internal): the end state of a ramped stop, the ramp reference is already 0
+	async motorStop(port, brake = 0, decel = false, keepRef = false) {
 		const value = brake ? 0x7F : 0x00;
 
 		// Ramped stop (tacho motor only, else a plain stop): speed 0 with the deceleration time, then the
@@ -3582,18 +3613,15 @@ export class LegoLPF2 {
 				this._rampStopTimers[p] = setTimeout(() => {
 					delete this._rampStopTimers[p];
 					this._rampStopSending = true;   // read synchronously by _sendMotorCommand: do not cancel itself
-					this.motorStop(p, brake).catch(() => {});
+					this.motorStop(p, brake, false, true).catch(() => {});
 					this._rampStopSending = false;
 				}, ms + 50);
 				return;
 			}
 		}
 
-		// tacho motor: ramp reference back to 0 first (see _rampRefZero)
-		try {
-			const p = this._resolvePort(port);
-			if (this.portInfo?.[p]?.type === "motorTacho") await this._rampRefZero(p);
-		} catch {}
+		// the hub's ramp reference stays at the old speed (see _markRampStale), except after a ramped stop
+		if (!keepRef) this._markRampStale(port);
 
 		// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it
 		const payload = this.hubType === 0x84
@@ -3616,7 +3644,7 @@ export class LegoLPF2 {
 			for (const key of ["A", "B", "C"]) {
 				const port = this.userPortMap[key];
 				if (port == null || !this.portInfo[port]) continue;
-				if (this.portInfo[port].type === "motorTacho") this._rampRefZero(port).catch(() => {});
+				if (this.portInfo[port].type === "motorTacho") (this._rampStale ||= {})[port] = true;
 				this._sendMotorCommand(port, new Uint8Array([SUBCMD_START_POWER, 0x00]), { waitFbk: false })
 					.catch(() => {});
 			}
@@ -3647,7 +3675,7 @@ export class LegoLPF2 {
 			]);
 
 			// Fire-and-forget, no await (the write queue keeps the order)
-			if (info.type === "motorTacho") this._rampRefZero(port).catch(() => {});
+			if (info.type === "motorTacho") (this._rampStale ||= {})[port] = true;
 			this._sendMotorCommand(port, payload, { waitFbk: false });
 		}
 	}
