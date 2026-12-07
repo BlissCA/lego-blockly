@@ -508,52 +508,72 @@ window.__counter_get = function(name) {
 window.NamedTasks = {};
 window.NamedTaskState = {};
 
+// Every start of a task is a new instance with its own state object: "stop task" cancels that instance
+// (its shouldStop throws, its waits end at once), and a later start runs the task again from the top.
+// Before, "stop task" only set a flag read at the top of the task's loop: a task inside a wait woke up
+// after it and went on (a motor started after the program had finished), and a start while it was still
+// inside that wait did nothing (the instance was still "running").
 window.NamedTask = {
-  start(name, asyncFunc) {
+  // runShouldStop: the Run's own check (STOP, or a newer Run started)
+  async start(name, asyncFunc, runShouldStop) {
     // If program is stopping, do not start tasks
     if (window.stopRequested) return;
 
-    // If already running, do not start another instance
-    const state = window.NamedTaskState[name];
-    if (state && state.running) {
-      return;
+    const old = window.NamedTaskState[name];
+    if (old && old.running) {
+      // already running: do not start another instance
+      if (!old.cancelled) return;
+      // stopped but still inside a block (a motor move...): let it end first (2 s at most), so the two
+      // instances never drive the same motors
+      await Promise.race([old.handle, new Promise(r => setTimeout(r, 2000))]);
+      if (window.stopRequested) return;
+      const cur = window.NamedTaskState[name];
+      if (cur !== old && cur?.running) return;   // another start won the race
+      if (old.running) console.warn(`Task ${name}: the stopped instance has not ended yet; it stops at its next block.`);
     }
 
-    // Initialize state
-    window.NamedTaskState[name] = {
+    const state = {
       running: true,
       done: false,
       cancelled: false,
-      error: null
+      error: null,
+      sleeps: new Set(),   // this instance's wait blocks, ended by cancel()
+      handle: null
+    };
+    window.NamedTaskState[name] = state;
+
+    const task = {
+      state,
+      shouldStop: () => {
+        if (runShouldStop) runShouldStop(); else window.shouldStop();
+        if (state.cancelled) throw new Error("Program stopped");
+      },
+      sleep: (ms) => sleepIn(ms, state.sleeps)
     };
 
     // Launch async task (fire-and-forget)
-    const handle = (async () => {
+    state.handle = (async () => {
       try {
-        await asyncFunc();
-        if (!window.NamedTaskState[name]?.cancelled && !window.stopRequested) {
-          window.NamedTaskState[name].done = true;
-        }
+        await asyncFunc(task);
+        if (!state.cancelled && !window.stopRequested) state.done = true;
       } catch (err) {
         console.error("Named task error:", err);
         window.logStatus?.("Task error: " + err);
-        if (window.NamedTaskState[name]) {
-          window.NamedTaskState[name].error = err;
-        }
+        state.error = err;
       } finally {
-        if (window.NamedTaskState[name]) {
-          window.NamedTaskState[name].running = false;
-        }
+        state.running = false;
+        state.sleeps.clear();
       }
     })();
 
-    window.NamedTasks[name] = handle;
+    window.NamedTasks[name] = state.handle;
   },
 
   cancel(name) {
     const state = window.NamedTaskState[name];
     if (state) {
       state.cancelled = true;
+      wakeSleeps(state.sleeps);   // a wait block of the task ends now (its next shouldStop throws)
     }
   },
 
@@ -572,7 +592,7 @@ window.NamedTask = {
 
 window.NamedTask.stopAll = function() {
   for (const name in window.NamedTaskState) {
-    window.NamedTaskState[name].cancelled = true;
+    window.NamedTask.cancel(name);
   }
 };
 
@@ -631,15 +651,22 @@ let runPending = false;   // Run clicked, waiting for the stopped program to end
 
 // Wait blocks: one timer for the whole time, ended at once by STOP (wakeProgramSleeps).
 // One long timer, not a poll: Chrome throttles chained short timers hard in background windows.
+// A wait inside a task is also kept in that task's own set, so "stop task" ends it (NamedTask.cancel).
 const programSleeps = new Set();
-window.programSleep = (ms) => new Promise(resolve => {
-  const s = { resolve, timer: null };
-  s.timer = setTimeout(() => { programSleeps.delete(s); resolve(); }, Math.max(0, Number(ms) || 0));
-  programSleeps.add(s);
-});
+function sleepIn(ms, owner) {
+  return new Promise(resolve => {
+    const s = { resolve, timer: null, owner };
+    s.timer = setTimeout(() => { programSleeps.delete(s); owner?.delete(s); resolve(); }, Math.max(0, Number(ms) || 0));
+    programSleeps.add(s);
+    owner?.add(s);
+  });
+}
+function wakeSleeps(set) {
+  for (const s of [...set]) { clearTimeout(s.timer); programSleeps.delete(s); s.owner?.delete(s); s.resolve(); }
+}
+window.programSleep = (ms) => sleepIn(ms, null);
 function wakeProgramSleeps() {
-  for (const s of programSleeps) { clearTimeout(s.timer); s.resolve(); }
-  programSleeps.clear();
+  wakeSleeps(programSleeps);
 }
 
 // ---------------- helper to update the UI Project Name field ----------------
@@ -1261,6 +1288,7 @@ document.getElementById("runBtn").onclick = async () => {
     "getDeviceByName",
     "deviceManager",
     "shouldStop",
+    "__runShouldStop",   // the Run's check, for tasks (inside a task, shouldStop is the task's own)
     `
       return (async () => {
         ${code}
@@ -1280,6 +1308,7 @@ document.getElementById("runBtn").onclick = async () => {
     exec = asyncWrapper(
       name => window.getDeviceByName(name),
       window.deviceManager,
+      runShouldStop,
       runShouldStop
     );
     currentExecution = exec;

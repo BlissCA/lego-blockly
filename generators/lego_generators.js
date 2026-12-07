@@ -1,6 +1,6 @@
 const javascriptGenerator = Blockly.JavaScript;
 
-javascriptGenerator.addReservedWords("shouldStop");
+javascriptGenerator.addReservedWords("shouldStop,programSleep,__task,__runShouldStop");
 
 function sanitizeCustomName(name) {
   return name
@@ -295,7 +295,7 @@ javascriptGenerator.forBlock["lego_wait_time"] = function (block) {
 
   return `
 shouldStop();
-await window.programSleep((${secs}) * 1000);
+await programSleep((${secs}) * 1000);
 shouldStop();
 `;
 };
@@ -1502,58 +1502,48 @@ javascriptGenerator.forBlock['yield'] = function(block) {
 
 
 // ---------------- NAMED TASK GENERATORS ----------------
+// Every start is a new instance (NamedTask.start in main.js) that gets "__task": inside the task,
+// shouldStop and programSleep are the instance's own, so "stop task" ends it at its next block and
+// ends its waits at once; the next start runs it again from the top.
+function taskFunctionCode(rawTaskName, taskName, body) {
+  return `
+async function __task_${taskName}(__task) {
+  const shouldStop = __task.shouldStop;
+  const programSleep = __task.sleep;
+  try {
+${body}
+  } catch (e) {
+    if (e && e.message === "Program stopped") return;
+    console.error("Task error in ${taskName}:", e);
+    __task.state.error = e;
+    // show it: otherwise the task just stops and the rest of the program keeps running without it
+    if (!window.stopRequested && !__task.state.cancelled) window.logStatus?.(${JSON.stringify(`Task ${rawTaskName} stopped by an error: `)} + (e?.message || e));
+  }
+}
+`;
+}
+
 javascriptGenerator.forBlock['task_definition'] = function(block) {
   const rawTaskName = block.getFieldValue('TASK');
   const taskName = sanitizeCustomName(rawTaskName);
   const statements = javascriptGenerator.statementToCode(block, 'DO');
-
-  const funcName = `__task_${taskName}`;
-
-  return `
-async function ${funcName}() {
-  try {
-    NamedTaskState["${taskName}"] = {
-      running: true,
-      done: false,
-      cancelled: false,
-      error: null
-    };
-
-    while (!TaskShouldStop("${taskName}")) {
-      ${statements}
-      break;
-    }
-
-    if (!NamedTaskState["${taskName}"].cancelled && !window.stopRequested) {
-      NamedTaskState["${taskName}"].done = true;
-    }
-  } catch (e) {
-    if (e && e.message === "Program stopped") {
-      NamedTaskState["${taskName}"].cancelled = true;
-    } else {
-      console.error("Task error in ${taskName}:", e);
-      NamedTaskState["${taskName}"].error = e;
-      // show it: otherwise the task just stops and the rest of the program keeps running without it
-      if (!window.stopRequested) window.logStatus?.(${JSON.stringify(`Task ${rawTaskName} stopped by an error: `)} + (e?.message || e));
-    }
-  } finally {
-    NamedTaskState["${taskName}"].running = false;
-  }
-}
-`;
+  return taskFunctionCode(rawTaskName, taskName, `    shouldStop();
+${statements}`);
 };
 
 javascriptGenerator.forBlock['task_start'] = function(block) {
   const rawTaskName = block.getFieldValue('TASK');
   const taskName = sanitizeCustomName(rawTaskName);
-  return `NamedTask.start("${taskName}", __task_${taskName});\n`;
+  return `await NamedTask.start("${taskName}", __task_${taskName}, __runShouldStop);
+`;
 };
 
 
 javascriptGenerator.forBlock['task_stop'] = function(block) {
   const rawTaskName = block.getFieldValue('TASK');
   const taskName = sanitizeCustomName(rawTaskName);
-  return `NamedTask.cancel("${taskName}");\n`;
+  return `NamedTask.cancel("${taskName}");
+`;
 };
 
 javascriptGenerator.forBlock['task_is_running'] = function(block) {
@@ -1575,56 +1565,27 @@ javascriptGenerator.forBlock['task_has_error'] = function(block) {
 };
 
 javascriptGenerator.forBlock['task_stop_all'] = function(block) {
-  return `window.NamedTask.stopAll();\n`;
+  return `window.NamedTask.stopAll();
+`;
 };
 
 javascriptGenerator.forBlock['task_loop_definition'] = function(block) {
   const rawTaskName = block.getFieldValue('TASK');
   const taskName = sanitizeCustomName(rawTaskName);
   const statements = javascriptGenerator.statementToCode(block, 'DO');
-
-  const funcName = `__task_${taskName}`;
-
-  return `
-async function ${funcName}() {
-  try {
-    NamedTaskState["${taskName}"] = {
-      running: true,
-      done: false,
-      cancelled: false,
-      error: null
-    };
-
-    while (!TaskShouldStop("${taskName}")) {
-      if (shouldStop()) return;
-      ${statements}
+  return taskFunctionCode(rawTaskName, taskName, `    while (true) {
+      shouldStop();
+${statements}
       await new Promise(r => setTimeout(r, 0));
-    }
-
-    if (!NamedTaskState["${taskName}"].cancelled && !window.stopRequested) {
-      NamedTaskState["${taskName}"].done = true;
-    }
-  } catch (e) {
-    if (e && e.message === "Program stopped") {
-      NamedTaskState["${taskName}"].cancelled = true;
-    } else {
-      console.error("Task error in ${taskName}:", e);
-      NamedTaskState["${taskName}"].error = e;
-      // show it: otherwise the task just stops and the rest of the program keeps running without it
-      if (!window.stopRequested) window.logStatus?.(${JSON.stringify(`Task ${rawTaskName} stopped by an error: `)} + (e?.message || e));
-    }
-  } finally {
-    NamedTaskState["${taskName}"].running = false;
-  }
-}
-`;
+    }`);
 };
 
 // ---------------- SLEEP GENERATOR ----------------
+// programSleep (not window.programSleep): inside a task it is the task's own, ended by "stop task"
 javascriptGenerator.forBlock['task_sleep'] = function(block) {
   const ms = block.getFieldValue('MS');
   return `
-await window.programSleep(${ms});
+await programSleep(${ms});
 shouldStop();
 `;
 };
