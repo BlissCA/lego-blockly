@@ -2429,6 +2429,108 @@ javascriptGenerator.forBlock["lpf2_mot_time"] = function (block) {
 `;
 };
 
+// Sync ports (two motor ports as one) and tank blocks (one value per motor)
+javascriptGenerator.forBlock["lpf2_sync_port"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const port = javascriptGenerator.valueToCode(block, "PORT", javascriptGenerator.ORDER_NONE) || '"AB"';
+
+  return `
+{
+  shouldStop();
+  const dev = deviceManager.getDeviceByName("${dev}");
+  if (!dev) throw new Error("Device lost");
+  await dev.createSyncPort(${port});
+}
+`;
+};
+
+javascriptGenerator.forBlock["lpf2_tank_power"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const port = javascriptGenerator.valueToCode(block, "PORT", javascriptGenerator.ORDER_NONE) || '"AB"';
+  const p1 = javascriptGenerator.valueToCode(block, "PWR1", javascriptGenerator.ORDER_NONE) || "0";
+  const p2 = javascriptGenerator.valueToCode(block, "PWR2", javascriptGenerator.ORDER_NONE) || "0";
+
+  return `
+{
+  shouldStop();
+  const dev = deviceManager.getDeviceByName("${dev}");
+  if (!dev) throw new Error("Device lost");
+  await dev.motorPower2(${port},${p1},${p2});
+}
+`;
+};
+
+javascriptGenerator.forBlock["lpf2_tank_speed"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const port = javascriptGenerator.valueToCode(block, "PORT", javascriptGenerator.ORDER_NONE) || '"AB"';
+  const s1 = javascriptGenerator.valueToCode(block, "SPEED1", javascriptGenerator.ORDER_NONE) || "50";
+  const s2 = javascriptGenerator.valueToCode(block, "SPEED2", javascriptGenerator.ORDER_NONE) || "50";
+  const maxPwr = javascriptGenerator.valueToCode(block, "MAXPWR", javascriptGenerator.ORDER_NONE) || "100";
+
+  return `
+{
+  shouldStop();
+  const dev = deviceManager.getDeviceByName("${dev}");
+  if (!dev) throw new Error("Device lost");
+  await dev.motorSpeed2(${port},${s1},${s2},${maxPwr},${lpf2Profile(block)});
+}
+`;
+};
+
+javascriptGenerator.forBlock["lpf2_tank_angle"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const port = javascriptGenerator.valueToCode(block, "PORT", javascriptGenerator.ORDER_NONE) || '"AB"';
+  const angle = javascriptGenerator.valueToCode(block, "ANGLE", javascriptGenerator.ORDER_NONE) || "360";
+  const s1 = javascriptGenerator.valueToCode(block, "SPEED1", javascriptGenerator.ORDER_NONE) || "50";
+  const s2 = javascriptGenerator.valueToCode(block, "SPEED2", javascriptGenerator.ORDER_NONE) || "50";
+  const endState = javascriptGenerator.valueToCode(block, "ENDSTATE", javascriptGenerator.ORDER_NONE) || "127";
+
+  return `
+{
+  shouldStop();
+  const dev = deviceManager.getDeviceByName("${dev}");
+  if (!dev) throw new Error("Device lost");
+  await dev.motorAngle2(${port},${angle},${s1},${s2},${endState},${lpf2Profile(block)});
+}
+`;
+};
+
+javascriptGenerator.forBlock["lpf2_tank_time"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const port = javascriptGenerator.valueToCode(block, "PORT", javascriptGenerator.ORDER_NONE) || '"AB"';
+  const time = javascriptGenerator.valueToCode(block, "TIME", javascriptGenerator.ORDER_NONE) || "1000";
+  const s1 = javascriptGenerator.valueToCode(block, "SPEED1", javascriptGenerator.ORDER_NONE) || "50";
+  const s2 = javascriptGenerator.valueToCode(block, "SPEED2", javascriptGenerator.ORDER_NONE) || "50";
+  const endState = javascriptGenerator.valueToCode(block, "ENDSTATE", javascriptGenerator.ORDER_NONE) || "127";
+
+  return `
+{
+  shouldStop();
+  const dev = deviceManager.getDeviceByName("${dev}");
+  if (!dev) throw new Error("Device lost");
+  await dev.motorTime2(${port},${time},${s1},${s2},${endState},${lpf2Profile(block)});
+}
+`;
+};
+
+javascriptGenerator.forBlock["lpf2_tank_goto"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const port = javascriptGenerator.valueToCode(block, "PORT", javascriptGenerator.ORDER_NONE) || '"AB"';
+  const pos1 = javascriptGenerator.valueToCode(block, "POS1", javascriptGenerator.ORDER_NONE) || "0";
+  const pos2 = javascriptGenerator.valueToCode(block, "POS2", javascriptGenerator.ORDER_NONE) || "0";
+  const speed = javascriptGenerator.valueToCode(block, "SPEED", javascriptGenerator.ORDER_NONE) || "50";
+  const endState = javascriptGenerator.valueToCode(block, "ENDSTATE", javascriptGenerator.ORDER_NONE) || "127";
+
+  return `
+{
+  shouldStop();
+  const dev = deviceManager.getDeviceByName("${dev}");
+  if (!dev) throw new Error("Device lost");
+  await dev.motorGoto2(${port},${pos1},${pos2},${speed},${endState},${lpf2Profile(block)});
+}
+`;
+};
+
 javascriptGenerator.forBlock["lpf2_hubled"] = function (block) {
   const dev  = block.getFieldValue("DEVICE");
   const color = javascriptGenerator.valueToCode(block, "COLOR", javascriptGenerator.ORDER_NONE) || "0";

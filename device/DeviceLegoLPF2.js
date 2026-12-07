@@ -12,6 +12,12 @@ const SUBCMD_START_SPEED_FOR_DEGREES  = 0x0B; // angle-based movement
 const SUBCMD_GOTO_ABS_POS             = 0x0D; // absolute position
 const SUBCMD_SET_ACC_TIME             = 0x05; // acceleration time (ms) of a port
 const SUBCMD_SET_DEC_TIME             = 0x06; // deceleration time (ms) of a port
+// 2-motor forms, sync (virtual) port only: one value per motor (tank blocks)
+const SUBCMD_START_POWER_2            = 0x02; // StartPower(Power1, Power2)
+const SUBCMD_START_SPEED_2            = 0x08; // StartSpeed(Speed1, Speed2, MaxPower, UseProfile)
+const SUBCMD_START_SPEED_FOR_TIME_2   = 0x0A; // StartSpeedForTime(Time, Speed1, Speed2, MaxPower, EndState, UseProfile)
+const SUBCMD_START_SPEED_FOR_DEGREES_2 = 0x0C; // StartSpeedForDegrees(Degrees, Speed1, Speed2, MaxPower, EndState, UseProfile)
+const SUBCMD_GOTO_ABS_POS_2           = 0x0E; // GotoAbsolutePosition(AbsPos1, AbsPos2, Speed, MaxPower, EndState, UseProfile)
 
 
 // LPF2 BLE UUIDs + connection tuning
@@ -1615,6 +1621,7 @@ export class LegoLPF2 {
 	async _initializeLPF2() {
 		this._connectedAt = performance.now();
 		this._inputSetupDone = false;   // ports attached after STEP 3 are subscribed in _handleHubAttachedIO
+		this._syncUserSet = new Set();  // ports put in a sync port by the program (createSyncPort)
 		this._imuLive = false;
 		this.log("Initializing LPF2 hub...");
 
@@ -1668,6 +1675,10 @@ export class LegoLPF2 {
 				}
 		}
 		this._inputSetupDone = true;
+
+		// Default sync ports (Technic Hub AB + CD, City hub AB): the hub does not make them itself
+		try { await this._autoSync(); }
+		catch (e) { this.log("Sync port: " + (e?.message || e)); }
 
 
 		// Handset: the green button is the hub button → arrives as Hub Properties updates
@@ -2379,7 +2390,7 @@ export class LegoLPF2 {
 								const port = msg[3 + i*2];
 								const status = msg[4 + i*2];
 
-								const info = this.portInfo[port];
+								const info = this._portRec(port);   // a sync port too
 								if (!info) continue;
 
 								// Save the full bitfield
@@ -2465,6 +2476,11 @@ export class LegoLPF2 {
 			}
 
     } else if (event === 0x00) {
+			// A detached sync port, or a member of one (the hub drops the sync port too)
+			for (const v of Object.keys(this._virtualPorts || {})) {
+				const rec = this._virtualPorts[v];
+				if (Number(v) === portId || rec.parts?.includes(portId)) delete this._virtualPorts[v];
+			}
       delete this.portInfo[portId];
       delete this.portValues[portId];
       delete this._valueModeOf[portId];
@@ -2474,23 +2490,28 @@ export class LegoLPF2 {
 			delete 	this.activeMode[portId];
     }
 
-		// Detect virtual ports (Technic, Spike, Powered Up)
-		if (event === 0x02 && this.hubType !== 0x40) {
-				if (!this.userPortMap) this.userPortMap = {};
-
-				(this._virtualPorts ||= {})[portId] = true;
-				if (portId === 0x10) {
-						this.userPortMap.AB = 0x10;
-						this.log("Virtual port AB detected");
-				}
-				if (portId === 0x11) {
-						this.userPortMap.CD = 0x11;
-						this.log("Virtual port CD detected");
-				}
+		// Sync (virtual) port: [len][hub][0x04][vport][0x02][ioTypeL][ioTypeH][portA][portB].
+		// Boost announces its own; Technic / City hubs after a Virtual Port Setup (createSyncPort).
+		if (event === 0x02) {
+				const parts = msg.length >= 9 ? [msg[7], msg[8]] : null;
+				(this._virtualPorts ||= {})[portId] = { parts, ioType: msg[5] | (msg[6] << 8), cmdFbkSts: 0 };
 		}
 
 		// ⭐ FIX: rebuild port map dynamically
     this._buildPortMap();
+
+		if (event === 0x02) {
+				const name = Object.keys(this.userPortMap).find(k => this.userPortMap[k] === portId);
+				this.log(`Sync port ${name || portId} attached`);
+		}
+
+		// A motor plugged in after setup may complete a default sync pair (AB / CD)
+		if (event === 0x01 && this._inputSetupDone && this._autoSyncPairs().length) {
+				clearTimeout(this._autoSyncTimer);
+				this._autoSyncTimer = setTimeout(() => {
+						if (this.char) this._autoSync().catch(e => this.log("Sync port: " + (e?.message || e)));
+				}, 300);
+		}
 		
 		// Optionally re-log:
 		// this.log("Ports detected: " + JSON.stringify(this.portInfo));
@@ -2773,95 +2794,151 @@ export class LegoLPF2 {
     }
   }
 
-	/**
-	 * Create a combined virtual port (AB, CD, etc.)
-	 * Works for Technic Hub, Powered Up Hub, City Hub.
-	 * Ignored for Boost and Spike (they auto-create combined ports).
-	 *
-	 * @param {string|number} portName1 - e.g. "A" or 0
-	 * @param {string|number} portName2 - e.g. "B" or 1
-	 * @returns {Promise<number|null>} virtual port ID (0x10, 0x11, etc.)
-	 */
-	async createCombinedPort(portName1, portName2) {
-			const hub = this.hubType;
+	// =====================================================================
+	//  Sync ports (LWP3 virtual ports): two motor ports driven by one command.
+	//  Boost makes AB / CD itself. Technic Hub: any pair of A-D, AB + CD made at connect.
+	//  City hub: AB, made at connect. Technic Move hub: AB, only with the "make sync port" block.
+	//  The 1-motor commands work on a sync port (both motors get the same value); the tank
+	//  methods (motorSpeed2...) use the 2-motor sub-commands to give each motor its own value.
+	// =====================================================================
 
-			// Hubs that auto-create combined ports → do nothing
-			if (hub === 0x40 || hub === 0x83 || hub === 0x81) {
-					this.log("Hub auto-creates combined ports; skipping manual creation.");
-					return null;
-			}
+	// The sync pairs this hub can make (Boost: none, it makes its own)
+	_syncPairsAllowed() {
+		switch (this.hubType) {
+			case 0x80: return ["AB", "AC", "AD", "BC", "BD", "CD"];
+			case 0x41: return ["AB"];
+			case 0x84: return ["AB"];
+			default:   return [];
+		}
+	}
 
-			// Hubs that do NOT support combined mode
-			if (hub === 0x83) {
-					this.log("Spike Essential does not support combined ports.");
-					return null;
-			}
+	// The pairs made at connect (and when a motor is plugged in later)
+	_autoSyncPairs() {
+		switch (this.hubType) {
+			case 0x80: return ["AB", "CD"];
+			case 0x41: return ["AB"];
+			default:   return [];
+		}
+	}
 
-			// Resolve ports
-			const p1 = this._resolvePort(portName1);
-			const p2 = this._resolvePort(portName2);
+	_isVirtual(p) {
+		return !!this._virtualPorts?.[p];
+	}
 
-			const hubId = this.hubId || 0x00;
+	// Port record of a real or a sync port (command feedback is kept there)
+	_portRec(p) {
+		return this.portInfo?.[p] || this._virtualPorts?.[p];
+	}
 
-			// LPF2 "Port Combination Setup" command
-			const msg = new Uint8Array([
-					0x06,       // length
-					hubId,      // hub ID
-					0x61,       // Port Output Command: Port Combination Setup
-					0x01,       // subcommand: create virtual port
-					p1 & 0xFF,  // port 1
-					p2 & 0xFF   // port 2
-			]);
+	// The sync port joining real ports a and b (any order), or null
+	_syncPortOf(a, b) {
+		for (const [v, rec] of Object.entries(this._virtualPorts || {})) {
+			const parts = rec.parts || [];
+			if ((parts[0] === a && parts[1] === b) || (parts[0] === b && parts[1] === a)) return Number(v);
+		}
+		return null;
+	}
 
-			this.log(`Requesting combined port for ${portName1}+${portName2}...`);
-			await this._write(msg);
+	_isMotorPort(p) {
+		const t = this.portInfo?.[p]?.type;
+		return t === "motorTacho" || t === "motorSimple";
+	}
 
-			// Wait for hub to announce the virtual port
-			const virtualPort = await this._waitForVirtualPort(p1, p2);
+	// "ab" / "BA" -> "AB" (letters in order), or null when it is not a pair of port letters
+	_syncPairName(name) {
+		const s = String(name ?? "").trim().toUpperCase();
+		if (!/^[A-F]{2}$/.test(s) || s[0] === s[1]) return null;
+		return s[0] < s[1] ? s : s[1] + s[0];
+	}
 
-			if (virtualPort != null) {
-					this.log(`Combined port created: ${virtualPort}`);
-					return virtualPort;
-			}
-
-			this.log("Combined port creation timed out.");
-			return null;
+	// stoppable: STOP ends the wait (not at connect: stopRequested may still be set from an older run)
+	_waitUntil(test, timeoutMs, stoppable = true) {
+		return new Promise(resolve => {
+			const t0 = performance.now();
+			const check = () => {
+				if (test()) return resolve(true);
+				if (!this.char || (stoppable && window.stopRequested) || performance.now() - t0 > timeoutMs) return resolve(false);
+				setTimeout(check, 20);
+			};
+			check();
+		});
 	}
 
 	/**
-	 * Wait for a virtual port that combines p1 and p2.
-	 * Works for Technic, Powered Up, City hubs.
+	 * Make a sync port of two motor ports ("AB", "AC"... on the Technic Hub; "AB" on the City and Move hubs).
+	 * A sync port that uses one of these ports is removed first (making AC drops AB and CD).
+	 * Both ports need a motor (with or without tacho). Returns the sync port id.
 	 */
-	_waitForVirtualPort(p1, p2) {
-			return new Promise(resolve => {
-					const start = performance.now();
+	async createSyncPort(pairName, { auto = false } = {}) {
+		if (!this.char) throw new Error("LPF2 not connected");
+		const pair = this._syncPairName(pairName);
+		if (!pair) throw new Error(`Sync port: "${pairName}" is not a pair of ports (AB, CD...)`);
 
-					const check = () => {
-							for (const portStr of Object.keys(this.portInfo)) {
-									const portId = Number(portStr);
-									const info = this.portInfo[portId];
+		const known = this.userPortMap?.[pair];
+		if (known != null && this._isVirtual(known)) return known;
 
-									if (!info) continue;
+		const allowed = this._syncPairsAllowed();
+		if (this.hubType === 0x40) {
+			if (known != null) return known;   // Boost: its own AB / CD
+			throw new Error(`Sync port ${pair} is not available on the Boost hub (only AB and CD, made by the hub)`);
+		}
+		if (!allowed.includes(pair)) {
+			throw new Error(allowed.length
+				? `Sync port ${pair} is not available on this hub (only ${allowed.join(", ")})`
+				: "Sync ports are not available on this hub");
+		}
 
-									// Virtual ports are >= 0x10
-									if (portId >= 0x10 && info.ioType === 0x0027) {
-											// We cannot always check p1/p2 from ioType,
-											// but hubs typically send correct mapping.
-											resolve(portId);
-											return;
-									}
-							}
+		const a = this.userPortMap?.[pair[0]];
+		const b = this.userPortMap?.[pair[1]];
+		if (a == null || b == null || !this._isMotorPort(a) || !this._isMotorPort(b)) {
+			throw new Error(`Sync port ${pair} needs a motor on ${pair[0]} and ${pair[1]}`);
+		}
 
-							if (performance.now() - start > 1000) {
-									resolve(null);
-									return;
-							}
+		const hubId = this.hubId || 0x00;
 
-							requestAnimationFrame(check);
-					};
+		// A port can be in one sync port only: remove the ones that use a or b
+		for (const [v, rec] of Object.entries(this._virtualPorts || {})) {
+			if (!rec.parts?.some(p => p === a || p === b)) continue;
+			const vp = Number(v);
+			await this._write(new Uint8Array([0x05, hubId, 0x61, 0x00, vp]));   // Virtual Port Setup: disconnect
+			if (!await this._waitUntil(() => !this._virtualPorts?.[vp], 1000, !auto)) {
+				// the hub did not report it: forget it anyway, it is being replaced
+				delete this._virtualPorts[vp];
+				this._buildPortMap();
+			}
+		}
 
-					check();
-			});
+		await this._write(new Uint8Array([0x06, hubId, 0x61, 0x01, a & 0xFF, b & 0xFF]));   // Virtual Port Setup: connect
+		const ok = await this._waitUntil(() => this._syncPortOf(a, b) != null, 1000, !auto);
+		const v = this._syncPortOf(a, b);
+		if (!ok || v == null) {
+			if (!auto && window.stopRequested) throw new Error("Stopped");
+			throw new Error(`Sync port ${pair} was not created (the hub did not answer)`);
+		}
+
+		if (!auto) {
+			// ports the program paired itself: the defaults made at connect leave them alone
+			(this._syncUserSet ||= new Set()).add(a);
+			this._syncUserSet.add(b);
+		}
+		this.log(`Sync port ${pair} created`);
+		return v;
+	}
+
+	// Default sync ports (Technic Hub AB + CD, City hub AB) when both ports have a motor
+	async _autoSync() {
+		for (const pair of this._autoSyncPairs()) {
+			const a = this.userPortMap?.[pair[0]];
+			const b = this.userPortMap?.[pair[1]];
+			if (a == null || b == null || !this._isMotorPort(a) || !this._isMotorPort(b)) continue;
+			if (this._syncUserSet?.has(a) || this._syncUserSet?.has(b)) continue;
+			if (Object.values(this._virtualPorts || {}).some(r => r.parts?.some(p => p === a || p === b))) continue;
+			try {
+				await this.createSyncPort(pair, { auto: true });
+			} catch (e) {
+				this.log(`Sync port ${pair} not created: ${e?.message || e}`);
+			}
+		}
 	}
 
 	_findMode(port, keywords) {
@@ -3020,7 +3097,7 @@ export class LegoLPF2 {
 	}
 
 	async getDistance(portName) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 
 			const mode = this._findMode(port, ["prox", "distance", "dist", "range", "distl"]);
 			await this._ensureMode(port, mode);
@@ -3029,7 +3106,7 @@ export class LegoLPF2 {
 	}
 
 	async getColor(portName) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 
 			const mode = this._findMode(port, ["color"]);
 			await this._ensureMode(port, mode);
@@ -3038,7 +3115,7 @@ export class LegoLPF2 {
 	}
 
 	async getTilt(portName) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 
 			const mode = this._findMode(port, ["tilt", "angle","lpf2-angle"]);
 
@@ -3047,7 +3124,7 @@ export class LegoLPF2 {
 	}
 
 	async getIMU(portName) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 
 			const mode = this._findMode(port, ["acc", "gyro", "imu"]);
 
@@ -3056,7 +3133,7 @@ export class LegoLPF2 {
 	}
 
 	async getForce(portName) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 
 			const mode = this._findMode(port, ["force", "press", "touch"]);
 			await this._ensureMode(port, mode);
@@ -3065,7 +3142,7 @@ export class LegoLPF2 {
 	}
 
 	async getRot(portName) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 
 			// Prefer RELATIVE position
 			const mode = this._findMode(port, ["pos", "angle", "rot"]);
@@ -3076,27 +3153,27 @@ export class LegoLPF2 {
 
 
 	getRaw(portName) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 			return this.portValues[port];
 	}
 
 	getMode(portName) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 			return this.activeMode[port];
 	}
 
 	getModeInfo(portName, mode) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 			return this.portInfo[port]?.modes?.[mode] ?? null;
 	}
 
 	getValueFormat(portName, mode) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 			return this.portInfo[port]?.modes?.[mode]?.valueFormat ?? null;
 	}
 
 	async setSensorMode(portName, mode) {
-			const port = this._resolvePort(portName);
+			const port = this._resolveInputPort(portName);
 			await this._setInputFormat(port, mode, 1, 1);
 	}
 
@@ -3104,6 +3181,21 @@ export class LegoLPF2 {
   // ---------------- Public API: Motors ----------------
 
 	_buildPortMap() {
+			this._buildPortMapHub();
+
+			// Sync ports, named by their motor ports in order: A+B = "AB", A+C = "AC"...
+			const letterOf = {};
+			for (const k of ["A", "B", "C", "D", "E", "F"]) {
+				if (this.userPortMap[k] != null) letterOf[this.userPortMap[k]] = k;
+			}
+			for (const [v, rec] of Object.entries(this._virtualPorts || {})) {
+				const l1 = letterOf[rec.parts?.[0]], l2 = letterOf[rec.parts?.[1]];
+				if (!l1 || !l2) continue;
+				this.userPortMap[l1 < l2 ? l1 + l2 : l2 + l1] = Number(v);
+			}
+	}
+
+	_buildPortMapHub() {
 			this.userPortMap = {};
 
 			const type = this.hubType;
@@ -3175,9 +3267,6 @@ export class LegoLPF2 {
 					if (this.portInfo[2]) this.userPortMap.C = 2;
 					if (this.portInfo[3]) this.userPortMap.D = 3;
 
-					if (this.portInfo[0x10]) this.userPortMap.AB = 0x10;
-					if (this.portInfo[0x11]) this.userPortMap.CD = 0x11;
-					
 					if (this.portInfo[97]) this.userPortMap.ACC = 97;  // internal imu-accelerometer
 					if (this.portInfo[98]) this.userPortMap.GYRO = 98;  // internal imu-gyro
 					if (this.portInfo[99]) this.userPortMap.TILT = 99;  // internal imu-tilt
@@ -3261,8 +3350,7 @@ export class LegoLPF2 {
 				if (playVm[0]   != null) this.userPortMap.DRIVEVM = playVm[0];
 				if (tilt[0]     != null) this.userPortMap.TILT = tilt[0];
 				if (gyro[0]     != null) this.userPortMap.GYRO = gyro[0];
-				// Combined AB only exists if the hub announced a virtual port for it
-				if (this._virtualPorts?.[0x10]) this.userPortMap.AB = 0x10;
+				// AB: only once the hub announced a sync port for it (see _buildPortMap)
 				return;
 			}
 
@@ -3283,9 +3371,32 @@ export class LegoLPF2 {
 			if (typeof port === "string") {
 					const p = this.userPortMap[port.toUpperCase()];
 					if (p != null) return p;
+
+					// A pair of ports that is not (yet) a sync port
+					const pair = this._syncPairName(port);
+					if (pair) {
+						if (this._syncPairsAllowed().includes(pair)) {
+							throw new Error(`Port ${pair} is not a sync port yet: use the "make sync port" block` +
+								(this._autoSyncPairs().includes(pair) ? ` (or plug motors in ${pair[0]} and ${pair[1]})` : ""));
+						}
+						const allowed = this.hubType === 0x40 ? ["AB", "CD"] : this._syncPairsAllowed();
+						throw new Error(allowed.length
+							? `Sync port ${pair} is not available on this hub (only ${allowed.join(", ")})`
+							: `Sync port ${pair}: sync ports are not available on this hub`);
+					}
 			}
 
 			throw new Error("Unknown port: " + port);
+	}
+
+	// A port to read a value from: a sync port has no value of its own
+	_resolveInputPort(portName) {
+			const port = this._resolvePort(portName);
+			if (this._isVirtual(port) || (this.hubType === 0x40 && (port === 0x10 || port === 0x11))) {
+				const name = Object.keys(this.userPortMap).find(k => this.userPortMap[k] === port) || port;
+				throw new Error(`Port ${name} is a sync port: read ${String(name)[0]} or ${String(name)[1]}`);
+			}
+			return port;
 	}
 
 	_setupMotorCaps() {
@@ -3329,7 +3440,7 @@ export class LegoLPF2 {
 						return resolve();
 				}
 
-				const info = this.portInfo[port];
+				const info = this._portRec(port);   // a sync port too
 				if (!info) {
 					// Port disappeared → resolve silently
 					return resolve();
@@ -3372,8 +3483,8 @@ export class LegoLPF2 {
 		const hubId = this.hubId || 0x00;
 
 		// If we want feedback, clear previous status
-		if (waitFbk && this.portInfo[port]) {
-			this.portInfo[port].cmdFbkSts = 0;
+		if (waitFbk && this._portRec(port)) {
+			this._portRec(port).cmdFbkSts = 0;
 		}
 
 		// Build full message: [len][hubId][0x81][port][startup/feedback][...payload]
@@ -3505,6 +3616,14 @@ export class LegoLPF2 {
 	async resetPosition(port, newPos = 0) {
 		const p = newPos | 0;
 
+		// Sync port: reset each of its motors
+		const vp = this._resolvePort(port);
+		const parts = this._virtualPorts?.[vp]?.parts;
+		if (parts) {
+			for (const m of parts) await this.resetPosition(m, newPos);
+			return;
+		}
+
 		const payload = new Uint8Array([
 			0x51,  // WriteDirectModeData
 			0x02,  // Mode 2 = POS (relative position)
@@ -3559,10 +3678,91 @@ export class LegoLPF2 {
 		(this._rampMs ||= {})[p] = { ...(this._rampMs[p] || {}), [decel ? "dec" : "acc"]: t };
 	}
 
-	// A motor with tacho (or a combined port, the hub checks its motors) on this port
+	// A motor with tacho on this port (a sync port: on both of its ports)
 	_isTachoPort(p) {
-		if (this._virtualPorts?.[p]) return true;
+		const rec = this._virtualPorts?.[p];
+		if (rec) return !!rec.parts && rec.parts.every(m => this.portInfo?.[m]?.type === "motorTacho");
 		return this.portInfo?.[p]?.type === "motorTacho";
+	}
+
+	// ------------------ Tank commands (sync port, one value per motor) ----------------
+	// LWP3 2-motor sub-commands. Value 1 = first port of the pair (A of AB), value 2 = second.
+
+	_syncPortForTank(port) {
+		const p = this._resolvePort(port);
+		if (!this._isVirtual(p) && !(this.hubType === 0x40 && (p === 0x10 || p === 0x11))) {
+			throw new Error(`Port ${port} is not a sync port (use AB, CD...)`);
+		}
+		return p;
+	}
+
+	_needTacho(p, port, what) {
+		if (!this._isTachoPort(p)) throw new Error(`Port ${port}: ${what} needs motors with tacho on both ports`);
+	}
+
+	static _i32(v) {
+		return [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF];
+	}
+
+	// StartPower(Power1, Power2), any motor
+	async motorPower2(port, power1, power2) {
+		const p = this._syncPortForTank(port);
+		const c = v => Math.max(-100, Math.min(100, Math.round(Number(v) || 0))) & 0xFF;
+		this._markRampStale(p);
+		await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_POWER_2, c(power1), c(power2)]), { waitFbk: false });
+	}
+
+	// StartSpeed(Speed1, Speed2, MaxPower, UseProfile)
+	async motorSpeed2(port, speed1, speed2, maxPower = 100, useProfile = 0x00) {
+		const p = this._syncPortForTank(port);
+		this._needTacho(p, port, "speed");
+		const s = v => Math.max(-100, Math.min(100, Math.round(Number(v) || 0))) & 0xFF;
+		maxPower = Math.max(0, Math.min(100, maxPower | 0));
+		const bits = this._profileBits(p, useProfile);
+		await this._primeRamp(p, bits);
+		await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED_2, s(speed1), s(speed2), maxPower, bits]), { waitFbk: false });
+	}
+
+	// StartSpeedForTime(Time, Speed1, Speed2, MaxPower, EndState, UseProfile)
+	async motorTime2(port, ms, speed1, speed2, endState = 0x00, useProfile = 0x00, waitFbk = true) {
+		const p = this._syncPortForTank(port);
+		this._needTacho(p, port, "run for time");
+		const t = Math.max(0, Math.min(65535, ms | 0));
+		const s = v => Math.max(-100, Math.min(100, Math.round(Number(v) || 0))) & 0xFF;
+		const bits = this._profileBits(p, useProfile);
+		await this._primeRamp(p, bits);
+		await this._sendMotorCommand(p, new Uint8Array([
+			SUBCMD_START_SPEED_FOR_TIME_2, t & 0xFF, (t >> 8) & 0xFF, s(speed1), s(speed2), 100, endState & 0xFF, bits
+		]), { waitFbk });
+	}
+
+	// StartSpeedForDegrees(Degrees, Speed1, Speed2, MaxPower, EndState, UseProfile)
+	async motorAngle2(port, angle, speed1, speed2, endState = 0x00, useProfile = 0x00, waitFbk = true) {
+		const p = this._syncPortForTank(port);
+		this._needTacho(p, port, "move by degrees");
+		const s = v => Math.max(-100, Math.min(100, Math.round(Number(v) || 0))) & 0xFF;
+		const bits = this._profileBits(p, useProfile);
+		await this._primeRamp(p, bits);
+		await this._sendMotorCommand(p, new Uint8Array([
+			SUBCMD_START_SPEED_FOR_DEGREES_2, ...LegoLPF2._i32(angle | 0), s(speed1), s(speed2), 100, endState & 0xFF, bits
+		]), { waitFbk });
+	}
+
+	// GotoAbsolutePosition(AbsPos1, AbsPos2, Speed, MaxPower, EndState, UseProfile)
+	async motorGoto2(port, position1, position2, speed, endState = 0x7F, useProfile = 0x00, waitFbk = true) {
+		const p = this._syncPortForTank(port);
+		this._needTacho(p, port, "go to position");
+		if (this.hubType === 0x84 && !this.allowMoveHubGoto) {
+			throw new Error("Go-to-position is not supported on the Technic Move hub (it can crash the hub).");
+		}
+		speed = Math.round(Number(speed) || 0);
+		if (speed <= 0) return this.motorStop(p, endState === 0x7F);
+		if (speed > 100) speed = 100;
+		const bits = this._profileBits(p, useProfile);
+		await this._primeRamp(p, bits);
+		await this._sendMotorCommand(p, new Uint8Array([
+			SUBCMD_GOTO_ABS_POS_2, ...LegoLPF2._i32(position1 | 0), ...LegoLPF2._i32(position2 | 0), speed, 100, endState & 0xFF, bits
+		]), { waitFbk });
 	}
 
 	// The hub's acceleration ramp starts from its own speed reference, which only the speed commands WITH a

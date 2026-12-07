@@ -2151,6 +2151,226 @@ const toolbox = {
             },
             {
               "kind": "block",
+              "type": "lpf2_sync_port",
+              "inputs": {
+                "PORT": {
+                  "shadow": {
+                    "type": "lpf2_ports",
+                    "fields": {
+                      "LPF2PORTS": "AB"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "kind": "block",
+              "type": "lpf2_tank_power",
+              "inputs": {
+                "PORT": {
+                  "shadow": {
+                    "type": "lpf2_ports",
+                    "fields": {
+                      "LPF2PORTS": "AB"
+                    }
+                  }
+                },
+                "PWR1": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                },
+                "PWR2": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "kind": "block",
+              "type": "lpf2_tank_speed",
+              "inputs": {
+                "PORT": {
+                  "shadow": {
+                    "type": "lpf2_ports",
+                    "fields": {
+                      "LPF2PORTS": "AB"
+                    }
+                  }
+                },
+                "SPEED1": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                },
+                "SPEED2": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                },
+                "MAXPWR": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 100
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "kind": "block",
+              "type": "lpf2_tank_angle",
+              "inputs": {
+                "PORT": {
+                  "shadow": {
+                    "type": "lpf2_ports",
+                    "fields": {
+                      "LPF2PORTS": "AB"
+                    }
+                  }
+                },
+                "ANGLE": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 360
+                    }
+                  }
+                },
+                "SPEED1": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                },
+                "SPEED2": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                },
+                "ENDSTATE": {
+                  "shadow": {
+                    "type": "lpf2_endstate",
+                    "fields": {
+                      "LPF2ENDSTATE": "127"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "kind": "block",
+              "type": "lpf2_tank_time",
+              "inputs": {
+                "PORT": {
+                  "shadow": {
+                    "type": "lpf2_ports",
+                    "fields": {
+                      "LPF2PORTS": "AB"
+                    }
+                  }
+                },
+                "TIME": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 1000
+                    }
+                  }
+                },
+                "SPEED1": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                },
+                "SPEED2": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                },
+                "ENDSTATE": {
+                  "shadow": {
+                    "type": "lpf2_endstate",
+                    "fields": {
+                      "LPF2ENDSTATE": "127"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "kind": "block",
+              "type": "lpf2_tank_goto",
+              "inputs": {
+                "PORT": {
+                  "shadow": {
+                    "type": "lpf2_ports",
+                    "fields": {
+                      "LPF2PORTS": "AB"
+                    }
+                  }
+                },
+                "POS1": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 100
+                    }
+                  }
+                },
+                "POS2": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 100
+                    }
+                  }
+                },
+                "SPEED": {
+                  "shadow": {
+                    "type": "math_number",
+                    "fields": {
+                      "NUM": 50
+                    }
+                  }
+                },
+                "ENDSTATE": {
+                  "shadow": {
+                    "type": "lpf2_endstate",
+                    "fields": {
+                      "LPF2ENDSTATE": "127"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "kind": "block",
               "type": "lpf2_hubled",
               "inputs": {
                 "COLOR": {

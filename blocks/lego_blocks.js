@@ -3129,6 +3129,215 @@ window.addEventListener("load", () => {
       "tooltip": "Acceleration time (0 to full speed) or deceleration time (full speed to 0) of this port, 0 - 10000 ms. Used by the motor blocks with acc / dec checked. Tacho motors only."
     },
     {
+      "type": "lpf2_sync_port",
+      "message0": "%1 make sync port %2",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
+        {
+          "type": "input_value",
+          "name": "PORT",
+          "check": ["Number", "String"]
+        }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 80,
+      "tooltip": "Sync two motor ports, so one block drives both. Technic Hub: any pair (AB, AC, AD, BC, BD, CD); AB and CD are made at connect, and a pair that uses one of these ports replaces them. City hub: AB (made at connect). Technic Move hub: AB. Boost: AB and CD exist already. Both ports need a motor."
+    },
+    {
+      "type": "lpf2_tank_power",
+      "message0": "%1 sync %2 pwr1 %3 pwr2 %4",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
+        {
+          "type": "input_value",
+          "name": "PORT",
+          "check": ["Number", "String"]
+        },
+        {
+          "type": "input_value",
+          "name": "PWR1",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        },
+        {
+          "type": "input_value",
+          "name": "PWR2",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 80,
+      "tooltip": "Sync port (AB, CD...): power -100 - +100 for each motor, any motor. 1 = first port of the pair (A of AB), 2 = second."
+    },
+    {
+      "type": "lpf2_tank_speed",
+      "message0": "%1 sync %2 speed1 %3 speed2 %4 max pwr %5 acc %6 dec %7",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
+        {
+          "type": "input_value",
+          "name": "PORT",
+          "check": ["Number", "String"]
+        },
+        {
+          "type": "input_value",
+          "name": "SPEED1",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        },
+        {
+          "type": "input_value",
+          "name": "SPEED2",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        },
+        {
+          "type": "input_value",
+          "name": "MAXPWR",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 100 } }
+        },
+        { "type": "field_checkbox", "name": "ACC", "checked": false },
+        { "type": "field_checkbox", "name": "DEC", "checked": false }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 80,
+      "tooltip": "Sync port (AB, CD...): constant speed -100 - +100 for each motor (tacho motors). 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port."
+    },
+    {
+      "type": "lpf2_tank_angle",
+      "message0": "%1 sync %2 angle %3 speed1 %4 speed2 %5 brake %6 acc %7 dec %8",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
+        {
+          "type": "input_value",
+          "name": "PORT",
+          "check": ["Number", "String"]
+        },
+        {
+          "type": "input_value",
+          "name": "ANGLE",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 360 } }
+        },
+        {
+          "type": "input_value",
+          "name": "SPEED1",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        },
+        {
+          "type": "input_value",
+          "name": "SPEED2",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        },
+        {
+          "type": "input_value",
+          "name": "ENDSTATE",
+          "check": ["Number"]
+        },
+        { "type": "field_checkbox", "name": "ACC", "checked": false },
+        { "type": "field_checkbox", "name": "DEC", "checked": false }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 80,
+      "tooltip": "Sync port (AB, CD...): move by degrees with a speed for each motor (tacho motors); the hub decides how the degrees are counted for the pair. 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port."
+    },
+    {
+      "type": "lpf2_tank_time",
+      "message0": "%1 sync %2 ms %3 speed1 %4 speed2 %5 brake %6 acc %7 dec %8",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
+        {
+          "type": "input_value",
+          "name": "PORT",
+          "check": ["Number", "String"]
+        },
+        {
+          "type": "input_value",
+          "name": "TIME",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 1000 } }
+        },
+        {
+          "type": "input_value",
+          "name": "SPEED1",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        },
+        {
+          "type": "input_value",
+          "name": "SPEED2",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        },
+        {
+          "type": "input_value",
+          "name": "ENDSTATE",
+          "check": ["Number"]
+        },
+        { "type": "field_checkbox", "name": "ACC", "checked": false },
+        { "type": "field_checkbox", "name": "DEC", "checked": false }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 80,
+      "tooltip": "Sync port (AB, CD...): run for a time in milliseconds with a speed for each motor (tacho motors). 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port."
+    },
+    {
+      "type": "lpf2_tank_goto",
+      "message0": "%1 sync %2 pos1 %3 pos2 %4 speed %5 brake %6 acc %7 dec %8",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
+        {
+          "type": "input_value",
+          "name": "PORT",
+          "check": ["Number", "String"]
+        },
+        {
+          "type": "input_value",
+          "name": "POS1",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 100 } }
+        },
+        {
+          "type": "input_value",
+          "name": "POS2",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 100 } }
+        },
+        {
+          "type": "input_value",
+          "name": "SPEED",
+          "check": "Number",
+          "shadow": { "type": "math_number", "fields": { "NUM": 50 } }
+        },
+        {
+          "type": "input_value",
+          "name": "ENDSTATE",
+          "check": ["Number"]
+        },
+        { "type": "field_checkbox", "name": "ACC", "checked": false },
+        { "type": "field_checkbox", "name": "DEC", "checked": false }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 80,
+      "tooltip": "Sync port (AB, CD...): go to an absolute position for each motor (tacho motors). 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port."
+    },
+    {
       "type": "lpf2_ishandsetkeypressed",
       "message0": "%1 handset %2 %3 ?",
       "args0": [
@@ -8490,7 +8699,7 @@ Blockly.Blocks['vll_unitms'] = {
 Blockly.Blocks['lpf2_ports'] = {
   init: function() {
     this.appendDummyInput()
-      .appendField(new Blockly.FieldDropdown([["A","A"],["B","B"],["C","C"],["D","D"],["E","E"],["F","F"],["AB","AB"],["CD","CD"],["TILT","TILT"]]), "LPF2PORTS");
+      .appendField(new Blockly.FieldDropdown([["A","A"],["B","B"],["C","C"],["D","D"],["E","E"],["F","F"],["AB","AB"],["AC","AC"],["AD","AD"],["BC","BC"],["BD","BD"],["CD","CD"],["TILT","TILT"]]), "LPF2PORTS");
 
     this.setOutput(true, "String");
     this.setColour(80);
