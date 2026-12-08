@@ -2788,9 +2788,9 @@ export class LegoLPF2 {
 
 	// =====================================================================
 	//  Sync ports (LWP3 virtual ports): two motor ports driven by one command.
-	//  The hub makes AB / CD itself when the 2 motors are identical (Boost internal motors, Technic Hub:
-	//  owner's tests). createSyncPort (Virtual Port Setup 0x61) makes other pairs on the Technic Hub
-	//  (AC with identical motors: owner OK); mixed motors: the hub answers "command not recognized".
+	//  Boost makes AB / CD itself. The Technic Hub does not: createSyncPort (Virtual Port Setup 0x61)
+	//  makes any pair there with 2 identical motors (AB, AC: owner OK); mixed motors: the hub answers
+	//  "command not recognized".
 	//  City hub / Technic Move hub: AB.
 	//  The 1-motor commands work on a sync port (both motors get the same value); the tank
 	//  methods (motorSpeed2...) use the 2-motor sub-commands to give each motor its own value.
@@ -3349,7 +3349,7 @@ export class LegoLPF2 {
 					if (pair) {
 						if (this._syncPairsAllowed().includes(pair)) {
 							throw new Error(`Port ${pair} is not a sync port: use the "make sync port" block ` +
-								`(the hub makes AB / CD by itself only for 2 identical motors)`);
+								`(the 2 motors must be identical)`);
 						}
 						const allowed = this.hubType === 0x40 ? ["AB", "CD"] : this._syncPairsAllowed();
 						throw new Error(allowed.length
@@ -3486,6 +3486,7 @@ export class LegoLPF2 {
 			delete this._rampStopTimers[port];
 		}
 		this._restoreAcc(port);   // Boost sync port: acc time borrowed by a ramped stop (queued before this command)
+		if (this._timeEnd?.[port]) delete this._timeEnd[port];   // Technic sync port: a timed run's end is cancelled
 		if (preStop) {
 			const t = preStop.dec;
 			for (const q of preStop.ports) {
@@ -3738,6 +3739,34 @@ export class LegoLPF2 {
 		const s = v => Math.max(-100, Math.min(100, Math.round(Number(v) || 0))) & 0xFF;
 		const bits = this._profileBits(p, useProfile);
 		await this._primeRamp(p, bits);
+
+		// Technic Hub: StartSpeedForTime on a sync port (0x0A, bytes as in the LWP3 doc) does not run, or only
+		// a tick (owner's test; the Boost runs it). Made from tank speed + wait + end state instead.
+		if (this.hubType === 0x80) {
+			await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED_2, s(speed1), s(speed2), 100, bits]), { waitFbk: false });
+			const tok = {};
+			(this._timeEnd ||= {})[p] = tok;   // a new command on the port cancels the end (see _sendMotorCommand)
+			const finish = async () => {
+				const t0 = performance.now();
+				while (performance.now() - t0 < t) {
+					if (window.stopRequested || this._timeEnd?.[p] !== tok || !this.char) return;
+					await new Promise(r => setTimeout(r, Math.min(20, t - (performance.now() - t0))));
+				}
+				if (this._timeEnd?.[p] !== tok || window.stopRequested) return;
+				delete this._timeEnd[p];
+				const end = endState & 0xFF;
+				if (end === 126) {
+					// hold: speed 0 keeps the position (with the dec ramp when asked)
+					await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED_2, 0, 0, 100, bits & 0x02]), { waitFbk: false });
+				} else {
+					await this.motorStop(p, end === 127 ? 1 : 0, !!(bits & 0x02));
+				}
+			};
+			if (waitFbk) await finish();
+			else finish().catch(e => this.log("time: " + (e?.message || e)));
+			return;
+		}
+
 		await this._sendMotorCommand(p, new Uint8Array([
 			SUBCMD_START_SPEED_FOR_TIME_2, t & 0xFF, (t >> 8) & 0xFF, s(speed1), s(speed2), 100, endState & 0xFF, bits
 		]), { waitFbk });
