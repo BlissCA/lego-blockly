@@ -3677,18 +3677,34 @@ export class LegoLPF2 {
 		}
 		const decel = String(kind).toLowerCase().startsWith("dec");
 		const t = Math.max(0, Math.min(10000, Math.round(Number(ms) || 0)));
-		await this._sendMotorCommand(p, new Uint8Array([
-			decel ? SUBCMD_SET_DEC_TIME : SUBCMD_SET_ACC_TIME,
-			t & 0xFF, (t >> 8) & 0xFF,
-			0x00                     // profile number
-		]), { waitFbk: false });
-		(this._rampMs ||= {})[p] = { ...(this._rampMs[p] || {}), [decel ? "dec" : "acc"]: t };
+		await this._setRampTime(p, decel ? "dec" : "acc", t);
+	}
+
+	// The two motor ports of a sync port (Boost fallback AB / CD without announcement included), or null
+	_syncParts(p) {
+		const parts = this._virtualPorts?.[p]?.parts;
+		if (parts) return parts;
+		if (this.hubType === 0x40 && p === 0x10) return [0, 1];
+		if (this.hubType === 0x40 && p === 0x11) return [2, 3];
+		return null;
+	}
+
+	// SetAccTime / SetDecTime on a port; on a sync port also on its two motors: the Boost hub uses the
+	// motors' own times for a command on AB (owner: dec set on AB only = the stop with dec was immediate)
+	async _setRampTime(p, kind, t) {
+		const sub = kind === "dec" ? SUBCMD_SET_DEC_TIME : SUBCMD_SET_ACC_TIME;
+		const ports = [p, ...(this._syncParts(p) || [])];
+		for (const q of ports) {
+			await this._sendMotorCommand(q, new Uint8Array([sub, t & 0xFF, (t >> 8) & 0xFF, 0x00 /* profile number */]), { waitFbk: false });
+			(this._rampMs ||= {})[q] = { ...(this._rampMs[q] || {}), [kind]: t };
+		}
 	}
 
 	// A motor with tacho on this port (a sync port: on both of its ports)
 	_isTachoPort(p) {
-		const rec = this._virtualPorts?.[p];
-		if (rec) return !!rec.parts && rec.parts.every(m => this.portInfo?.[m]?.type === "motorTacho");
+		const parts = this._syncParts(p);
+		if (parts) return parts.every(m => this.portInfo?.[m]?.type === "motorTacho");
+		if (this._virtualPorts?.[p]) return false;   // announced without its ports
 		return this.portInfo?.[p]?.type === "motorTacho";
 	}
 
@@ -3794,14 +3810,20 @@ export class LegoLPF2 {
 		const stale = this._rampStale[p] !== false;
 		this._rampStale[p] = false;
 		if (!(bits & 0x01) || !stale) return;
-		const setDec = ms => this._sendMotorCommand(p, new Uint8Array([SUBCMD_SET_DEC_TIME, ms & 0xFF, (ms >> 8) & 0xFF, 0x00]), { waitFbk: false });
-		await setDec(0);
+		// a sync port: its motors too (the Boost hub uses their times for a command on AB)
+		const ports = [p, ...(this._syncParts(p) || [])];
+		const before = ports.map(q => this._rampMs?.[q]?.dec);
+		await this._setRampTime(p, "dec", 0);
 		await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0x00, 0x00, 0x02]), { waitFbk: false });
 		await new Promise(r => setTimeout(r, 50));
 		// Decel time back to the one this app set; unknown (not set since connecting): stays 0
-		const dec = this._rampMs?.[p]?.dec;
-		if (dec) await setDec(dec);
-		else (this._rampMs ||= {})[p] = { ...(this._rampMs[p] || {}), dec: 0 };
+		for (let i = 0; i < ports.length; i++) {
+			const dec = before[i];
+			if (!dec) continue;
+			const q = ports[i];
+			await this._sendMotorCommand(q, new Uint8Array([SUBCMD_SET_DEC_TIME, dec & 0xFF, (dec >> 8) & 0xFF, 0x00]), { waitFbk: false });
+			this._rampMs[q] = { ...(this._rampMs[q] || {}), dec };
+		}
 	}
 
 	// UseProfile bits for a command: none on a motor without tacho (the hub would refuse the command)
