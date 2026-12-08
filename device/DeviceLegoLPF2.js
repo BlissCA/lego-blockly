@@ -1621,7 +1621,6 @@ export class LegoLPF2 {
 	async _initializeLPF2() {
 		this._connectedAt = performance.now();
 		this._inputSetupDone = false;   // ports attached after STEP 3 are subscribed in _handleHubAttachedIO
-		this._syncUserSet = new Set();  // ports put in a sync port by the program (createSyncPort)
 		this._imuLive = false;
 		this.log("Initializing LPF2 hub...");
 
@@ -1675,10 +1674,6 @@ export class LegoLPF2 {
 				}
 		}
 		this._inputSetupDone = true;
-
-		// Default sync ports (Technic Hub AB + CD, City hub AB): the hub does not make them itself
-		try { await this._autoSync(); }
-		catch (e) { this.log("Sync port: " + (e?.message || e)); }
 
 
 		// Handset: the green button is the hub button → arrives as Hub Properties updates
@@ -2047,6 +2042,7 @@ export class LegoLPF2 {
 			0x01: "ACK", 0x02: "MACK", 0x03: "buffer overflow", 0x04: "timeout",
 			0x05: "command not recognized", 0x06: "invalid use", 0x07: "overcurrent", 0x08: "internal error"
 		};
+		if (cmd === 0x61) this._syncSetupError = names[code] || "code 0x" + code.toString(16);   // read by createSyncPort
 		// Discovery-related commands are worth showing, the rest only in traffic mode.
 		// Port output commands (0x81) are shown too: a refused motor command is otherwise invisible.
 		if (cmd === 0x21 || cmd === 0x22 || cmd === 0x41 || cmd === 0x61 || (cmd === 0x81 && LPF2_DEBUG.motors) || LPF2_DEBUG.traffic) {
@@ -2508,14 +2504,6 @@ export class LegoLPF2 {
 				const name = Object.keys(this.userPortMap).find(k => this.userPortMap[k] === portId);
 				this.log(`Sync port ${name || portId} attached`);
 		}
-
-		// A motor plugged in after setup may complete a default sync pair (AB / CD)
-		if (event === 0x01 && this._inputSetupDone && this._autoSyncPairs().length) {
-				clearTimeout(this._autoSyncTimer);
-				this._autoSyncTimer = setTimeout(() => {
-						if (this.char) this._autoSync().catch(e => this.log("Sync port: " + (e?.message || e)));
-				}, 300);
-		}
 		
 		// Optionally re-log:
 		// this.log("Ports detected: " + JSON.stringify(this.portInfo));
@@ -2800,8 +2788,10 @@ export class LegoLPF2 {
 
 	// =====================================================================
 	//  Sync ports (LWP3 virtual ports): two motor ports driven by one command.
-	//  Boost makes AB / CD itself. Technic Hub: any pair of A-D, AB + CD made at connect.
-	//  City hub: AB, made at connect. Technic Move hub: AB, only with the "make sync port" block.
+	//  The hub makes AB / CD itself when the 2 motors are identical (Boost internal motors, Technic Hub:
+	//  owner's tests). createSyncPort (Virtual Port Setup 0x61) makes other pairs on the Technic Hub
+	//  (AC with identical motors: owner OK); mixed motors: the hub answers "command not recognized".
+	//  City hub / Technic Move hub: AB.
 	//  The 1-motor commands work on a sync port (both motors get the same value); the tank
 	//  methods (motorSpeed2...) use the 2-motor sub-commands to give each motor its own value.
 	// =====================================================================
@@ -2812,15 +2802,6 @@ export class LegoLPF2 {
 			case 0x80: return ["AB", "AC", "AD", "BC", "BD", "CD"];
 			case 0x41: return ["AB"];
 			case 0x84: return ["AB"];
-			default:   return [];
-		}
-	}
-
-	// The pairs made at connect (and when a motor is plugged in later)
-	_autoSyncPairs() {
-		switch (this.hubType) {
-			case 0x80: return ["AB", "CD"];
-			case 0x41: return ["AB"];
 			default:   return [];
 		}
 	}
@@ -2873,7 +2854,7 @@ export class LegoLPF2 {
 	 * A sync port that uses one of these ports is removed first (making AC drops AB and CD).
 	 * Both ports need a motor (with or without tacho). Returns the sync port id.
 	 */
-	async createSyncPort(pairName, { auto = false } = {}) {
+	async createSyncPort(pairName) {
 		if (!this.char) throw new Error("LPF2 not connected");
 		const pair = this._syncPairName(pairName);
 		if (!pair) throw new Error(`Sync port: "${pairName}" is not a pair of ports (AB, CD...)`);
@@ -2906,7 +2887,7 @@ export class LegoLPF2 {
 			const vp = Number(v);
 			this.log(`TX sync port remove: 05 ${hubId.toString(16).padStart(2, "0")} 61 00 ${vp.toString(16)}`);
 			await this._write(new Uint8Array([0x05, hubId, 0x61, 0x00, vp]));   // Virtual Port Setup: disconnect
-			if (!await this._waitUntil(() => !this._virtualPorts?.[vp], 1000, !auto)) {
+			if (!await this._waitUntil(() => !this._virtualPorts?.[vp], 1000)) {
 				// the hub did not report it: forget it anyway, it is being replaced
 				delete this._virtualPorts[vp];
 				this._buildPortMap();
@@ -2915,37 +2896,21 @@ export class LegoLPF2 {
 
 		this.log(`TX sync port ${pair}: 06 ${hubId.toString(16).padStart(2, "0")} 61 01 ${a.toString(16).padStart(2, "0")} ${b.toString(16).padStart(2, "0")}` +
 			` (motor types ${this.portInfo[a]?.ioType} / ${this.portInfo[b]?.ioType})`);
+		this._syncSetupError = null;
 		await this._write(new Uint8Array([0x06, hubId, 0x61, 0x01, a & 0xFF, b & 0xFF]));   // Virtual Port Setup: connect
-		const ok = await this._waitUntil(() => this._syncPortOf(a, b) != null, 1000, !auto);
+		const ok = await this._waitUntil(() => this._syncPortOf(a, b) != null || this._syncSetupError, 1000);
 		const v = this._syncPortOf(a, b);
 		if (!ok || v == null) {
-			if (!auto && window.stopRequested) throw new Error("Stopped");
+			if (this._syncSetupError) {
+				throw new Error(`Sync port ${pair} refused by the hub (${this._syncSetupError}): ` +
+					`the 2 motors must be identical (motor types ${this.portInfo[a]?.ioType} / ${this.portInfo[b]?.ioType})`);
+			}
+			if (window.stopRequested) throw new Error("Stopped");
 			throw new Error(`Sync port ${pair} was not created (the hub did not answer)`);
 		}
 
-		if (!auto) {
-			// ports the program paired itself: the defaults made at connect leave them alone
-			(this._syncUserSet ||= new Set()).add(a);
-			this._syncUserSet.add(b);
-		}
 		this.log(`Sync port ${pair} created`);
 		return v;
-	}
-
-	// Default sync ports (Technic Hub AB + CD, City hub AB) when both ports have a motor
-	async _autoSync() {
-		for (const pair of this._autoSyncPairs()) {
-			const a = this.userPortMap?.[pair[0]];
-			const b = this.userPortMap?.[pair[1]];
-			if (a == null || b == null || !this._isMotorPort(a) || !this._isMotorPort(b)) continue;
-			if (this._syncUserSet?.has(a) || this._syncUserSet?.has(b)) continue;
-			if (Object.values(this._virtualPorts || {}).some(r => r.parts?.some(p => p === a || p === b))) continue;
-			try {
-				await this.createSyncPort(pair, { auto: true });
-			} catch (e) {
-				this.log(`Sync port ${pair} not created: ${e?.message || e}`);
-			}
-		}
 	}
 
 	_findMode(port, keywords) {
@@ -3383,8 +3348,8 @@ export class LegoLPF2 {
 					const pair = this._syncPairName(port);
 					if (pair) {
 						if (this._syncPairsAllowed().includes(pair)) {
-							throw new Error(`Port ${pair} is not a sync port yet: use the "make sync port" block` +
-								(this._autoSyncPairs().includes(pair) ? ` (or plug motors in ${pair[0]} and ${pair[1]})` : ""));
+							throw new Error(`Port ${pair} is not a sync port: use the "make sync port" block ` +
+								`(the hub makes AB / CD by itself only for 2 identical motors)`);
 						}
 						const allowed = this.hubType === 0x40 ? ["AB", "CD"] : this._syncPairsAllowed();
 						throw new Error(allowed.length
@@ -3483,7 +3448,18 @@ export class LegoLPF2 {
 		});
 	}
 
-	async _sendMotorCommand(port, payload, { waitFbk = false, timeoutMs = 120000 } = {}) {
+	// Boost sync port, ramped stop: acc time set back to its own value (see motorStop)
+	_restoreAcc(port) {
+		const r = this._accRestore?.[port];
+		if (!r) return;
+		delete this._accRestore[port];
+		const t = r.acc;
+		for (const q of r.ports) {
+			this._write(new Uint8Array([0x09, this.hubId || 0x00, MSG_PORT_OUTPUT_COMMAND, q & 0xFF, 0x10, SUBCMD_SET_ACC_TIME, t & 0xFF, (t >> 8) & 0xFF, 0x00]));
+		}
+	}
+
+	async _sendMotorCommand(port, payload, { waitFbk = false, timeoutMs = 120000, preStop = null } = {}) {
 		if (!this.char) throw new Error("LPF2 not connected");
 
 		port = this._resolvePort(port);
@@ -3508,6 +3484,14 @@ export class LegoLPF2 {
 		if (this._rampStopTimers?.[port] && !this._rampStopSending) {
 			clearTimeout(this._rampStopTimers[port]);
 			delete this._rampStopTimers[port];
+		}
+		this._restoreAcc(port);   // Boost sync port: acc time borrowed by a ramped stop (queued before this command)
+		if (preStop) {
+			const t = preStop.dec;
+			for (const q of preStop.ports) {
+				this._write(new Uint8Array([0x09, hubId, MSG_PORT_OUTPUT_COMMAND, q & 0xFF, 0x10, SUBCMD_SET_ACC_TIME, t & 0xFF, (t >> 8) & 0xFF, 0x00]));
+			}
+			(this._accRestore ||= {})[port & 0xFF] = { ports: preStop.ports, acc: preStop.acc };
 		}
 
 		// Remember the last output command so a hub error can be matched to it
@@ -3843,11 +3827,21 @@ export class LegoLPF2 {
 		if (decel) {
 			const p = this._resolvePort(port);
 			if (this._isTachoPort(p)) {
-				await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0x00, 100, 0x02]), { waitFbk: false });
 				const ms = this._rampMs?.[p]?.dec ?? 0;
+				const parts = this.hubType === 0x40 ? this._syncParts(p) : null;
+				if (parts) {
+					// Boost sync port (owner's tests): the dec bit does not ramp a speed change, only the acc bit
+					// does (with the acc time), up and down. So: speed 0 with the acc bit, the acc time set to
+					// the dec time for this stop, set back by the next command on the port or the end state.
+					const acc = this._rampMs?.[p]?.acc ?? 0;
+					await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0x00, 100, 0x01]), { waitFbk: false, preStop: acc !== ms ? { ports: [p, ...parts], acc, dec: ms } : null });
+				} else {
+					await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0x00, 100, 0x02]), { waitFbk: false });
+				}
 				this._rampStopTimers ||= {};
 				this._rampStopTimers[p] = setTimeout(() => {
 					delete this._rampStopTimers[p];
+					this._restoreAcc(p);
 					this._rampStopSending = true;   // read synchronously by _sendMotorCommand: do not cancel itself
 					this.motorStop(p, brake, false, true).catch(() => {});
 					this._rampStopSending = false;

@@ -3143,7 +3143,7 @@ window.addEventListener("load", () => {
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Sync two motor ports, so one block drives both. Technic Hub: any pair (AB, AC, AD, BC, BD, CD); AB and CD are made at connect, and a pair that uses one of these ports replaces them. City hub: AB (made at connect). Technic Move hub: AB. Boost: AB and CD exist already. Both ports need a motor."
+      "tooltip": "Sync two motor ports, so one block drives both. The 2 motors must be identical. The hub makes AB / CD by itself for identical motors. Technic Hub: any pair (AB, AC, AD, BC, BD, CD); a pair that uses one of these ports replaces the old one (AC drops AB). City hub, Technic Move hub: AB. Boost: AB and CD exist already."
     },
     {
       "type": "lpf2_tank_power",
