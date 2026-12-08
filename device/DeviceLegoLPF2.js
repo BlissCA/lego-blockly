@@ -3922,8 +3922,14 @@ export class LegoLPF2 {
 		// stop (owner, Technic AB: after a stop with decel, then brake, the next start with acc jumped)
 		this._markRampStale(port);
 
-		// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it
-		const payload = this.hubType === 0x84
+		// Sync port (not Boost): StartPower(Power1, Power2), 0 = float, 127 = brake. Owner, Technic AB: after a
+		// brake sent as WriteDirectModeData (51 00 7f) on the sync port, the next speed command ran at 100 %
+		// (float was fine); the Boost sync ports take 51 00 7f without trouble, so they keep it.
+		const vp = this._resolvePort(port);
+		const payload = this._isVirtual(vp) && this.hubType !== 0x40
+			? new Uint8Array([SUBCMD_START_POWER_2, value, value])
+			// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it
+			: this.hubType === 0x84
 			? new Uint8Array([SUBCMD_START_POWER, value])
 			: new Uint8Array([
 				0x51,  // WriteDirectModeData
@@ -3931,7 +3937,7 @@ export class LegoLPF2 {
 				value  // 0 = float, 127 = brake
 			]);
 
-		await this._sendMotorCommand(port, payload, { waitFbk: false });
+		await this._sendMotorCommand(vp, payload, { waitFbk: false });
 	}
 
 	stopAllMotors() {
