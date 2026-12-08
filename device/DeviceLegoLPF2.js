@@ -2049,7 +2049,7 @@ export class LegoLPF2 {
 		};
 		// Discovery-related commands are worth showing, the rest only in traffic mode.
 		// Port output commands (0x81) are shown too: a refused motor command is otherwise invisible.
-		if (cmd === 0x21 || cmd === 0x22 || cmd === 0x41 || (cmd === 0x81 && LPF2_DEBUG.motors) || LPF2_DEBUG.traffic) {
+		if (cmd === 0x21 || cmd === 0x22 || cmd === 0x41 || cmd === 0x61 || (cmd === 0x81 && LPF2_DEBUG.motors) || LPF2_DEBUG.traffic) {
 			let extra = "";
 			if (cmd === 0x81 && this._lastOut) {
 				const ago = Math.round(performance.now() - this._lastOut.t);
@@ -2479,7 +2479,10 @@ export class LegoLPF2 {
 			// A detached sync port, or a member of one (the hub drops the sync port too)
 			for (const v of Object.keys(this._virtualPorts || {})) {
 				const rec = this._virtualPorts[v];
-				if (Number(v) === portId || rec.parts?.includes(portId)) delete this._virtualPorts[v];
+				if (Number(v) === portId || rec.parts?.includes(portId)) {
+					delete this._virtualPorts[v];
+					this.log(`Sync port ${v} detached (port ${portId} detached)`);
+				}
 			}
       delete this.portInfo[portId];
       delete this.portValues[portId];
@@ -2493,6 +2496,7 @@ export class LegoLPF2 {
 		// Sync (virtual) port: [len][hub][0x04][vport][0x02][ioTypeL][ioTypeH][portA][portB].
 		// Boost announces its own; Technic / City hubs after a Virtual Port Setup (createSyncPort).
 		if (event === 0x02) {
+				this.log("RX sync port attach: " + Array.from(msg).map(b => b.toString(16).padStart(2, "0")).join(" "));
 				const parts = msg.length >= 9 ? [msg[7], msg[8]] : null;
 				(this._virtualPorts ||= {})[portId] = { parts, ioType: msg[5] | (msg[6] << 8), cmdFbkSts: 0 };
 		}
@@ -2900,6 +2904,7 @@ export class LegoLPF2 {
 		for (const [v, rec] of Object.entries(this._virtualPorts || {})) {
 			if (!rec.parts?.some(p => p === a || p === b)) continue;
 			const vp = Number(v);
+			this.log(`TX sync port remove: 05 ${hubId.toString(16).padStart(2, "0")} 61 00 ${vp.toString(16)}`);
 			await this._write(new Uint8Array([0x05, hubId, 0x61, 0x00, vp]));   // Virtual Port Setup: disconnect
 			if (!await this._waitUntil(() => !this._virtualPorts?.[vp], 1000, !auto)) {
 				// the hub did not report it: forget it anyway, it is being replaced
@@ -2908,6 +2913,8 @@ export class LegoLPF2 {
 			}
 		}
 
+		this.log(`TX sync port ${pair}: 06 ${hubId.toString(16).padStart(2, "0")} 61 01 ${a.toString(16).padStart(2, "0")} ${b.toString(16).padStart(2, "0")}` +
+			` (motor types ${this.portInfo[a]?.ioType} / ${this.portInfo[b]?.ioType})`);
 		await this._write(new Uint8Array([0x06, hubId, 0x61, 0x01, a & 0xFF, b & 0xFF]));   // Virtual Port Setup: connect
 		const ok = await this._waitUntil(() => this._syncPortOf(a, b) != null, 1000, !auto);
 		const v = this._syncPortOf(a, b);
