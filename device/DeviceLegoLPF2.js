@@ -3492,7 +3492,6 @@ export class LegoLPF2 {
 			delete this._rampStopTimers[port];
 		}
 		this._restoreAcc(port);   // Boost sync port: acc time borrowed by a ramped stop (queued before this command)
-		if (this._timeEnd?.[port]) delete this._timeEnd[port];   // Technic sync port: a timed run's end is cancelled
 		if (preStop) {
 			const t = preStop.dec;
 			for (const q of preStop.ports) {
@@ -3647,9 +3646,6 @@ export class LegoLPF2 {
 		await this._primeRamp(port, bits);   // after a float / brake / power stop: see _markRampStale
 
 		const p = this._resolvePort(port);
-		if (this.hubType === 0x80 && this._isVirtual(p)) {
-			return this._timedRun(p, new Uint8Array([SUBCMD_START_SPEED, speed & 0xFF, 100, bits]), t, endState, bits, waitFbk);
-		}
 		await this._ensureDec(p, bits);
 
 		const payload = new Uint8Array([
@@ -3667,36 +3663,6 @@ export class LegoLPF2 {
 
 		await this._sendMotorCommand(p, payload, { waitFbk });
 		if (waitFbk) this._markRampStale(p);   // the end state leaves the hub's ramp reference behind
-	}
-
-	// Technic Hub sync port: StartSpeedForTime (single 0x09 and tank 0x0A, bytes as in the LWP3 doc) runs
-	// wrongly (owner: 1000 ms = no move or a tick, 2000 ms = about 1 s; the Boost runs it). Made from the speed
-	// command, a wait, then the end state (with the decel ramp when asked). A new command on the port or STOP
-	// cancels the end.
-	async _timedRun(p, startPayload, t, endState, bits, waitFbk) {
-		await this._sendMotorCommand(p, startPayload, { waitFbk: false });
-		const t0 = performance.now();
-		await this._ensureDec(p, bits);   // decel time back during the run, not at its end
-		const tok = {};
-		(this._timeEnd ||= {})[p] = tok;   // see _sendMotorCommand
-		const finish = async () => {
-			while (performance.now() - t0 < t) {
-				if (window.stopRequested || this._timeEnd?.[p] !== tok || !this.char) return;
-				await new Promise(r => setTimeout(r, Math.min(20, t - (performance.now() - t0))));
-			}
-			if (this._timeEnd?.[p] !== tok || window.stopRequested) return;
-			delete this._timeEnd[p];
-			const end = endState & 0xFF;
-			if (end === 126) {
-				// hold: speed 0 keeps the position (with the decel ramp when asked)
-				await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_SPEED, 0, 100, bits & 0x02]), { waitFbk: false });
-				this._markRampStale(p);
-			} else {
-				await this.motorStop(p, end === 127 ? 1 : 0, !!(bits & 0x02));
-			}
-		};
-		if (waitFbk) await finish();
-		else finish().catch(e => this.log("time: " + (e?.message || e)));
 	}
 
 	// Acceleration / deceleration time of a port (LWP3 SetAccTime 0x05 / SetDecTime 0x06), 0..10000 ms.
@@ -3788,9 +3754,6 @@ export class LegoLPF2 {
 		const bits = this._profileBits(p, useProfile);
 		await this._primeRamp(p, bits);
 
-		if (this.hubType === 0x80) {   // see _timedRun
-			return this._timedRun(p, new Uint8Array([SUBCMD_START_SPEED_2, s(speed1), s(speed2), 100, bits]), t, endState, bits, waitFbk);
-		}
 		await this._ensureDec(p, bits);
 
 		await this._sendMotorCommand(p, new Uint8Array([
@@ -3922,14 +3885,8 @@ export class LegoLPF2 {
 		// stop (owner, Technic AB: after a stop with decel, then brake, the next start with acc jumped)
 		this._markRampStale(port);
 
-		// Sync port (not Boost): StartPower(Power1, Power2), 0 = float, 127 = brake. Owner, Technic AB: after a
-		// brake sent as WriteDirectModeData (51 00 7f) on the sync port, the next speed command ran at 100 %
-		// (float was fine); the Boost sync ports take 51 00 7f without trouble, so they keep it.
-		const vp = this._resolvePort(port);
-		const payload = this._isVirtual(vp) && this.hubType !== 0x40
-			? new Uint8Array([SUBCMD_START_POWER_2, value, value])
-			// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it
-			: this.hubType === 0x84
+		// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it
+		const payload = this.hubType === 0x84
 			? new Uint8Array([SUBCMD_START_POWER, value])
 			: new Uint8Array([
 				0x51,  // WriteDirectModeData
@@ -3937,7 +3894,7 @@ export class LegoLPF2 {
 				value  // 0 = float, 127 = brake
 			]);
 
-		await this._sendMotorCommand(vp, payload, { waitFbk: false });
+		await this._sendMotorCommand(port, payload, { waitFbk: false });
 	}
 
 	stopAllMotors() {
