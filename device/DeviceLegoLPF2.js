@@ -107,6 +107,16 @@ const BRAKE_FLOAT = 0x00;
 const BRAKE_BRAKE = 0x7F;
 const BRAKE_HOLD  = 0x7E;
 
+// Motor workarounds, switchable for tests from the browser console (back to these values after a reload):
+//   LPF2_MOTOR.prime = false            -> no ramp reset before an acc start (see _markRampStale)
+//   LPF2_MOTOR.stopByStartPower = true  -> float / brake sent as StartPower 01 00 / 01 7f (what the LWP3 doc asks for)
+//                                          instead of WriteDirectModeData 51 00 00 / 51 00 7f
+const LPF2_MOTOR = {
+  prime: true,
+  stopByStartPower: false
+};
+if (typeof window !== "undefined") window.LPF2_MOTOR = LPF2_MOTOR;
+
 const LPF2_DEBUG = {
   connect: true,   // logs during connect()
   traffic: false,  // logs for every notification/frame/message
@@ -2045,7 +2055,7 @@ export class LegoLPF2 {
 		const cmd = msg[3];
 		const code = msg[4];
 		const names = {
-			0x01: "ACK", 0x02: "MACK", 0x03: "buffer overflow", 0x04: "timeout",
+			0x01: "ACK", 0x02: "NACK", 0x03: "buffer overflow", 0x04: "timeout",
 			0x05: "command not recognized", 0x06: "invalid use", 0x07: "overcurrent", 0x08: "internal error"
 		};
 		if (cmd === 0x61) this._syncSetupError = names[code] || "code 0x" + code.toString(16);   // read by createSyncPort
@@ -3816,7 +3826,7 @@ export class LegoLPF2 {
 		this._rampStale ||= {};
 		const stale = this._rampStale[p] !== false;
 		this._rampStale[p] = false;
-		if (!(bits & 0x01) || !stale) return false;
+		if (!(bits & 0x01) || !stale || !LPF2_MOTOR.prime) return false;
 		// a sync port: its motors too (the Boost hub uses their times for a command on AB)
 		for (const q of [p, ...(this._syncParts(p) || [])]) {
 			await this._sendMotorCommand(q, new Uint8Array([SUBCMD_SET_DEC_TIME, 0, 0, 0x00]), { waitFbk: false, fast: true });
@@ -3885,8 +3895,9 @@ export class LegoLPF2 {
 		// stop (owner, Technic AB: after a stop with decel, then brake, the next start with acc jumped)
 		this._markRampStale(port);
 
-		// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it
-		const payload = this.hubType === 0x84
+		// Technic Move Hub: use StartPower (0 = float, 127 = brake); power control is reported to work on it.
+		// Other hubs too with LPF2_MOTOR.stopByStartPower (LWP3 doc: "use StartPower(0 or 127)" for float / brake)
+		const payload = (this.hubType === 0x84 || LPF2_MOTOR.stopByStartPower)
 			? new Uint8Array([SUBCMD_START_POWER, value])
 			: new Uint8Array([
 				0x51,  // WriteDirectModeData
@@ -3930,11 +3941,13 @@ export class LegoLPF2 {
 				continue;
 			}
 
-			const payload = new Uint8Array([
-				0x51,  // WriteDirectModeData
-				0x00,  // Mode 0 = speed
-				0x00   // float
-			]);
+			const payload = LPF2_MOTOR.stopByStartPower
+				? new Uint8Array([SUBCMD_START_POWER, 0x00])   // StartPower 0 = float
+				: new Uint8Array([
+					0x51,  // WriteDirectModeData
+					0x00,  // Mode 0 = speed
+					0x00   // float
+				]);
 
 			// Fire-and-forget, no await (the write queue keeps the order)
 			if (info.type === "motorTacho") (this._rampStale ||= {})[port] = true;
