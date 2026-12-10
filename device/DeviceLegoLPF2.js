@@ -3536,7 +3536,22 @@ export class LegoLPF2 {
 			? new Uint8Array([SUBCMD_START_POWER, power & 0xFF])
 			: new Uint8Array([SUBCMD_START_POWER, power & 0xFF, 0x00 /* profile */]);
 
+		if (await this._moveHubSyncEach(port, () => payload)) return;
 		await this._sendMotorCommand(port, payload, { waitFbk: false });
+	}
+
+	// Technic Move hub, sync port (AB = 0x14, made by the hub): StartPower (01 xx) sent to the sync port froze the
+	// hub (owner, 2026-12-10: BLE lost ~6 s after the stop block; LWP3 3.1 lists no 1-motor StartPower for a sync
+	// port). The STOP button's 01 00 on A and B works, so power / float / brake go to each of its 2 motors.
+	// payloadOf(i) -> the frame for motor i (0 = first letter). Returns true when it was sent that way.
+	async _moveHubSyncEach(port, payloadOf) {
+		if (this.hubType !== 0x84) return false;
+		const parts = this._syncParts(this._resolvePort(port));
+		if (!parts) return false;
+		for (let i = 0; i < parts.length; i++) {
+			await this._sendMotorCommand(parts[i], payloadOf(i), { waitFbk: false });
+		}
+		return true;
 	}
 
 	async motorSpeed(port, speed, maxPower = 100, useProfile = 0x00) {
@@ -3735,6 +3750,7 @@ export class LegoLPF2 {
 	async motorPower2(port, power1, power2) {
 		const p = this._syncPortForTank(port);
 		const c = v => Math.max(-100, Math.min(100, Math.round(Number(v) || 0))) & 0xFF;
+		if (await this._moveHubSyncEach(p, i => new Uint8Array([SUBCMD_START_POWER, c(i ? power2 : power1)]))) return;
 		await this._sendMotorCommand(p, new Uint8Array([SUBCMD_START_POWER_2, c(power1), c(power2)]), { waitFbk: false });
 	}
 
@@ -3845,6 +3861,7 @@ export class LegoLPF2 {
 				value  // 0 = float, 127 = brake
 			]);
 
+		if (await this._moveHubSyncEach(port, () => payload)) return;
 		await this._sendMotorCommand(port, payload, { waitFbk: false });
 	}
 
