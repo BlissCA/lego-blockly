@@ -2981,7 +2981,7 @@ window.addEventListener("load", () => {
     },
     {
       "type": "lpf2_mot_goto",
-      "message0": "%1 mot %2 pos %3 speed %4 brake %5 acc %6 dec %7",
+      "message0": "%1 mot %2 pos %3 speed %4 brake %5 acc %6 dec %7 wait %8",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3014,16 +3014,17 @@ window.addEventListener("load", () => {
         },
         { "type": "field_checkbox", "name": "ACC", "checked": false },
         { "type": "field_checkbox", "name": "DEC", "checked": false },
+        { "type": "field_checkbox", "name": "WAIT", "checked": true },
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Goto absolute position. acc / dec: use the acceleration / deceleration time set for this port (tacho motors only)."
+      "tooltip": "Goto absolute position. acc / dec: use the acceleration / deceleration time set for this port (tacho motors only). wait: the block ends when the motor is done (unchecked: the program goes on at once; a new command on the port replaces this one)."
     },
     {
       "type": "lpf2_mot_angle",
-      "message0": "%1 mot %2 angle %3 speed %4 brake %5 acc %6 dec %7",
+      "message0": "%1 mot %2 angle %3 speed %4 brake %5 acc %6 dec %7 wait %8",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3056,16 +3057,17 @@ window.addEventListener("load", () => {
         },
         { "type": "field_checkbox", "name": "ACC", "checked": false },
         { "type": "field_checkbox", "name": "DEC", "checked": false },
+        { "type": "field_checkbox", "name": "WAIT", "checked": true },
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Goto relative position (degrees). acc / dec: use the acceleration / deceleration time set for this port (tacho motors only)."
+      "tooltip": "Goto relative position (degrees). acc / dec: use the acceleration / deceleration time set for this port (tacho motors only). wait: the block ends when the motor is done (unchecked: the program goes on at once; a new command on the port replaces this one)."
     },
     {
       "type": "lpf2_mot_time",
-      "message0": "%1 mot %2 ms %3 speed %4 brake %5 acc %6 dec %7",
+      "message0": "%1 mot %2 ms %3 speed %4 brake %5 acc %6 dec %7 wait %8",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3098,12 +3100,13 @@ window.addEventListener("load", () => {
         },
         { "type": "field_checkbox", "name": "ACC", "checked": false },
         { "type": "field_checkbox", "name": "DEC", "checked": false },
+        { "type": "field_checkbox", "name": "WAIT", "checked": true },
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "run motor for specified time in milliseconds. acc / dec: use the acceleration / deceleration time set for this port (tacho motors only)."
+      "tooltip": "run motor for specified time in milliseconds. acc / dec: use the acceleration / deceleration time set for this port (tacho motors only). wait: the block ends when the motor is done (unchecked: the program goes on at once; a new command on the port replaces this one)."
     },
     {
       "type": "lpf2_mot_ramp",
@@ -3213,7 +3216,7 @@ window.addEventListener("load", () => {
     },
     {
       "type": "lpf2_tank_angle",
-      "message0": "%1 sync %2 angle %3 speed1 %4 speed2 %5 brake %6 acc %7 dec %8",
+      "message0": "%1 sync %2 angle %3 speed1 %4 speed2 %5 brake %6 acc %7 dec %8 wait %9",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3245,17 +3248,18 @@ window.addEventListener("load", () => {
           "check": ["Number"]
         },
         { "type": "field_checkbox", "name": "ACC", "checked": false },
-        { "type": "field_checkbox", "name": "DEC", "checked": false }
+        { "type": "field_checkbox", "name": "DEC", "checked": false },
+        { "type": "field_checkbox", "name": "WAIT", "checked": true }
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Sync port (AB, CD...): move by degrees with a speed for each motor (tacho motors); the hub decides how the degrees are counted for the pair. 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port."
+      "tooltip": "Sync port (AB, CD...): move by degrees with a speed for each motor (tacho motors); the hub decides how the degrees are counted for the pair. 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port. wait: the block ends when the motor is done (unchecked: the program goes on at once; a new command on the port replaces this one)."
     },
     {
       "type": "lpf2_tank_time",
-      "message0": "%1 sync %2 ms %3 speed1 %4 speed2 %5 brake %6 acc %7 dec %8",
+      "message0": "%1 sync %2 ms %3 speed1 %4 speed2 %5 brake %6 acc %7 dec %8 wait %9",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3287,17 +3291,18 @@ window.addEventListener("load", () => {
           "check": ["Number"]
         },
         { "type": "field_checkbox", "name": "ACC", "checked": false },
-        { "type": "field_checkbox", "name": "DEC", "checked": false }
+        { "type": "field_checkbox", "name": "DEC", "checked": false },
+        { "type": "field_checkbox", "name": "WAIT", "checked": true }
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Sync port (AB, CD...): run for a time in milliseconds with a speed for each motor (tacho motors). 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port."
+      "tooltip": "Sync port (AB, CD...): run for a time in milliseconds with a speed for each motor (tacho motors). 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port. wait: the block ends when the motor is done (unchecked: the program goes on at once; a new command on the port replaces this one)."
     },
     {
       "type": "lpf2_tank_goto",
-      "message0": "%1 sync %2 pos1 %3 pos2 %4 speed %5 brake %6 acc %7 dec %8",
+      "message0": "%1 sync %2 pos1 %3 pos2 %4 speed %5 brake %6 acc %7 dec %8 wait %9",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
         {
@@ -3329,13 +3334,41 @@ window.addEventListener("load", () => {
           "check": ["Number"]
         },
         { "type": "field_checkbox", "name": "ACC", "checked": false },
-        { "type": "field_checkbox", "name": "DEC", "checked": false }
+        { "type": "field_checkbox", "name": "DEC", "checked": false },
+        { "type": "field_checkbox", "name": "WAIT", "checked": true }
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 80,
-      "tooltip": "Sync port (AB, CD...): go to an absolute position for each motor (tacho motors). 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port."
+      "tooltip": "Sync port (AB, CD...): go to an absolute position for each motor (tacho motors). 1 = first port of the pair (A of AB), 2 = second. acc / dec: use the acceleration / deceleration time set for this port. wait: the block ends when the motor is done (unchecked: the program goes on at once; a new command on the port replaces this one)."
+    },
+    {
+      "type": "lpf2_tank_reset_rot",
+      "message0": "%1 sync %2 set rot.count 1 %3 2 %4",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getLPF2Dropdown },
+        {
+          "type": "input_value",
+          "name": "PORT",
+          "check": ["Number", "String"]
+        },
+        {
+          "type": "input_value",
+          "name": "POS1",
+          "check": "Number"
+        },
+        {
+          "type": "input_value",
+          "name": "POS2",
+          "check": "Number"
+        }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 80,
+      "tooltip": "Sync port (AB, CD...): set the rotation count (degrees) of each motor in one command (LWP3 PresetEncoder). 1 = first port of the pair (A of AB), 2 = second."
     },
     {
       "type": "lpf2_ishandsetkeypressed",

@@ -2371,6 +2371,15 @@ const toolbox = {
             },
             {
               "kind": "block",
+              "type": "lpf2_tank_reset_rot",
+              "inputs": {
+                "PORT": { "shadow": { "type": "lpf2_ports", "fields": { "LPF2PORTS": "AB" } } },
+                "POS1": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } },
+                "POS2": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } }
+              }
+            },
+            {
+              "kind": "block",
               "type": "lpf2_hubled",
               "inputs": {
                 "COLOR": {
