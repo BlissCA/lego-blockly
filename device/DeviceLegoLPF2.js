@@ -1589,6 +1589,7 @@ export class LegoLPF2 {
 
 		// Firmware / hardware version (Hub Properties 0x03 / 0x04, Request Update): logged when the hub answers
 		this.fwVersion = this.hwVersion = null;
+		this._holdVersionLog = true;   // logged once the device name is set (a reply can come before it)
 		await this._write(new Uint8Array([0x05, 0x00, 0x01, 0x03, 0x05]));
 		await this._write(new Uint8Array([0x05, 0x00, 0x01, 0x04, 0x05]));
 
@@ -1610,6 +1611,9 @@ export class LegoLPF2 {
 			const base = lpf2BaseName(this.hubName || this.device?.name, this.namePrefix);
 			this.name = this.manager._allocateName(base);
 		}
+		this._holdVersionLog = false;
+		if (this.fwVersion) this.log(`Firmware ${this.fwVersion}`);
+		if (this.hwVersion) this.log(`Hardware ${this.hwVersion}`);
 
 		// LPF2 initialization
 		await this._initializeLPF2();
@@ -2432,8 +2436,8 @@ export class LegoLPF2 {
 			// FW / HW version: [len][hub][0x01][0x03|0x04][0x06][Int32 LE]
 			const v = (msg[5] | (msg[6] << 8) | (msg[7] << 16) | (msg[8] << 24)) >>> 0;
 			const txt = LegoLPF2.versionText(v);
-			if (property === 0x03) { this.fwVersion = txt; this.log(`Firmware ${txt}`); }
-			else { this.hwVersion = txt; this.log(`Hardware ${txt}`); }
+			if (property === 0x03) this.fwVersion = txt; else this.hwVersion = txt;
+			if (!this._holdVersionLog) this.log(`${property === 0x03 ? "Firmware" : "Hardware"} ${txt}`);
 			return;
 		}
 
