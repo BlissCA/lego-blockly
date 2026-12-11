@@ -1649,6 +1649,19 @@ export class LegoLPF2 {
 			await new Promise(r => setTimeout(r, 300));
 		}
 
+		// Handset (88010) that sent no Hub Attached I/O list: seen after a link drop without the
+		// Disconnect hub action (lost link, closed tab) and a quick reconnect (LED still blinking).
+		// Its ports never change: register them as if the handset had announced them.
+		if (Object.keys(this.portInfo).length === 0 && this.hubType === 0x42) {
+			this.log("Handset sent no port list (reconnected before it switched off?): using its fixed ports");
+			const HANDSET_PORTS = [[0, 0x37], [1, 0x37], [52, 0x17], [59, 0x14], [60, 0x38]];   // buttons A / B, LED, voltage, RSSI
+			for (const [port, ioType] of HANDSET_PORTS) {
+				if (this.portInfo[port]) continue;   // the real message came in meanwhile
+				this._handleHubAttachedIO(new Uint8Array([0x0F, this.hubId || 0x00, 0x04, port, 0x01, ioType & 0xFF, ioType >> 8]));
+			}
+			await new Promise(r => setTimeout(r, 100));   // let the Mode Info replies (cached profiles) come in
+		}
+
 		this.log("Ports detected: " + JSON.stringify(Object.fromEntries(Object.entries(this.portInfo).map(([p, i]) => [p, { ioType: i.ioType, type: i.type }]))));
 		this._buildPortMap();
 		this._setupMotorCaps();
@@ -2235,9 +2248,10 @@ export class LegoLPF2 {
       }
     }
 
-    // Handset (88010): TEST. After a plain link drop, a quick reconnect (LED still blinking) got no
-    // Hub Attached I/O list (no ports, dead buttons). Try ending the session with the LWP3
-    // "Disconnect" hub action first: the handset then drops the link itself.
+    // Handset (88010): after a plain link drop, a quick reconnect (LED still blinking) got no
+    // Hub Attached I/O list (no ports, dead buttons). Ending the session with the LWP3
+    // "Disconnect" hub action first fixes it (owner, 2026-12-11): the handset drops the link itself.
+    // A lost link never comes here: _initializeLPF2 then falls back to the handset's fixed ports.
     if (this.hubType === 0x42 && this.char && this.device?.gatt?.connected) {
       try {
         await this.char.writeValue(new Uint8Array([0x04, this.hubId || 0x00, 0x02, 0x02])); // Hub Action: Disconnect
