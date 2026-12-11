@@ -1034,6 +1034,7 @@ function legoPasteMulti(data, ws, coordinate) {
     for (const v of data.variables || []) {
       if (!vars.getVariable(v.name, v.type)) vars.createVariable(v.name, v.type);
     }
+    upgradeOldBlocks(blocks);
     for (const s of blocks) {
       const b = Blockly.serialization.blocks.append(
         { ...s, x: (s.x ?? 0) + dx, y: (s.y ?? 0) + dy }, ws, { recordUndo: true });
@@ -1688,6 +1689,22 @@ document.getElementById("saveAsBtn").onclick = saveProjectAs;
 
 // ---------------- LOAD PROJECT ----------------
 
+// Projects saved with older block versions: rewrite them before Blockly loads them.
+// legoa2_out: field CMD "ON" / "OFF" -> Boolean input STATE with a Legoa_onoff shadow.
+function upgradeOldBlocks(node) {
+  if (Array.isArray(node)) { node.forEach(upgradeOldBlocks); return; }
+  if (!node || typeof node !== "object") return;
+  if (node.type === "legoa2_out" && node.fields && "CMD" in node.fields) {
+    const on = node.fields.CMD !== "OFF";
+    delete node.fields.CMD;
+    node.inputs ??= {};
+    if (!node.inputs.STATE) {
+      node.inputs.STATE = { shadow: { type: "Legoa_onoff", fields: { STATE: on ? "TRUE" : "FALSE" } } };
+    }
+  }
+  for (const k in node) upgradeOldBlocks(node[k]);
+}
+
 document.getElementById("loadBtn").onclick = async () => {
   if (isDirty) {
     const ok = await openConfirmDialog(
@@ -1710,6 +1727,7 @@ document.getElementById("loadBtn").onclick = async () => {
   const file = await handle.getFile();
   const text = await file.text();
   const json = JSON.parse(text);
+  upgradeOldBlocks(json);
   extractTasksFromJson(json);
 
   try {

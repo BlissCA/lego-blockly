@@ -523,6 +523,12 @@ const toolbox = {
                     "type": "Legoa_outportnum",
                     "fields": { "NUM": "0" }
                   }
+                },
+                "STATE": {
+                  "shadow": {
+                    "type": "Legoa_onoff",
+                    "fields": { "STATE": "TRUE" }
+                  }
                 }
               }
             },        

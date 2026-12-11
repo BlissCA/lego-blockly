@@ -2642,13 +2642,17 @@ window.addEventListener("load", () => {
           "name": "PORT",
           "check": "Number",
         },
-        { "type": "field_dropdown", "name": "CMD", "options": [["ON", "ON"], ["OFF", "OFF"] ]}
+        {
+          "type": "input_value",
+          "name": "STATE",
+          "check": "Boolean"
+        }
       ],
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
       "colour": 35,
-      "tooltip": "Turn ON (max speed) or OFF the output port. For variable speed use the PWM block."
+      "tooltip": "Turn ON (true, max speed) or OFF (false) the output port. Accepts a Boolean variable. For variable speed use the PWM block."
     },
     {
       "type": "legoa2_out_offall",
@@ -7836,6 +7840,20 @@ Blockly.Blocks['Legoa_outportnum'] = {
     this.setOutput(true, "Number");
     this.setColour(230);
     this.setTooltip("Returns a predefined constant value for Lego A output ports.");
+  }
+};
+
+// ON / OFF shown to the user, Boolean behind (ON = true, OFF = false): shadow of legoa2_out STATE
+Blockly.Blocks['Legoa_onoff'] = {
+  init: function() {
+    this.appendDummyInput()
+      .appendField(new Blockly.FieldDropdown([
+        ["ON", "TRUE"], ["OFF", "FALSE"]
+      ]), "STATE");
+
+    this.setOutput(true, "Boolean");
+    this.setColour(230);
+    this.setTooltip("ON = true, OFF = false. Can be replaced by a Boolean variable.");
   }
 };
 

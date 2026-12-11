@@ -1609,6 +1609,12 @@ javascriptGenerator.forBlock["Legoa_outportnum"] = function (block) {
   return [code, Blockly.JavaScript.ORDER_ATOMIC];
 };
 
+// ---------------- Lego Interface A ON / OFF = true / false ----------------
+javascriptGenerator.forBlock["Legoa_onoff"] = function (block) {
+  const code = block.getFieldValue('STATE') === "TRUE" ? "true" : "false";
+  return [code, javascriptGenerator.ORDER_ATOMIC];
+};
+
 // ---------------- Lego Interface A Input Port Numbers 6, 7 = 6, 7 ----------------
 javascriptGenerator.forBlock["Legoa_inputnum"] = function (block) {
   // Get the numerical value mapped to the selected letter
@@ -1870,15 +1876,14 @@ javascriptGenerator.forBlock["legoa2_inp_count_reset"] = function (block) {
 javascriptGenerator.forBlock["legoa2_out"] = function (block) {
   const dev  = block.getFieldValue("DEVICE");
   const port = javascriptGenerator.valueToCode(block, "PORT", javascriptGenerator.ORDER_NONE) || "0";
-  const cmd  = block.getFieldValue("CMD");
-  const pwr = (cmd === "ON") ? "255" : "0";
+  const state = javascriptGenerator.valueToCode(block, "STATE", javascriptGenerator.ORDER_CONDITIONAL) || "false";
 
   return `
 {
   shouldStop();
   const dev = deviceManager.getDeviceByName("${dev}");
   if (!dev) throw new Error("Device lost");
-  await dev.outPwm(${port}, ${pwr});
+  await dev.outPwm(${port}, (${state}) ? 255 : 0);
 }
 `;
 };
