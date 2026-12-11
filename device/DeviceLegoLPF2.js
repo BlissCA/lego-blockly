@@ -2235,6 +2235,19 @@ export class LegoLPF2 {
       }
     }
 
+    // Handset (88010): TEST. After a plain link drop, a quick reconnect (LED still blinking) got no
+    // Hub Attached I/O list (no ports, dead buttons). Try ending the session with the LWP3
+    // "Disconnect" hub action first: the handset then drops the link itself.
+    if (this.hubType === 0x42 && this.char && this.device?.gatt?.connected) {
+      try {
+        await this.char.writeValue(new Uint8Array([0x04, this.hubId || 0x00, 0x02, 0x02])); // Hub Action: Disconnect
+        this.log("Handset: sent the Disconnect hub action");
+        await new Promise(r => setTimeout(r, 150));
+      } catch (err) {
+        this.log(`Hub disconnect action failed: ${err.message || err}`);
+      }
+    }
+
     try {
       if (this.char) {
         this.char.removeEventListener("characteristicvaluechanged", this._notifyBound);
