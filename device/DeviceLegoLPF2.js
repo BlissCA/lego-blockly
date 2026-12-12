@@ -1220,7 +1220,103 @@ export const LPF2_DEVICE_PROFILES = {
         siRange: [0,1132396544]
       }
     }
-  }
+  },
+  70: {
+    name: "ioType 70",
+    defaultMode: 0,
+    modes: {
+      0: {
+        name: "CHAL",
+        symbol: "na",
+        valueFormat: {"count":2,"type":"Int16","figures":3,"decimals":0},
+        rawRange: [0,1199570688],
+        percentRange: [0,1120403456],
+        siRange: [0,1199570688]
+      },
+      1: {
+        name: "VERS",
+        symbol: "na",
+        valueFormat: {"count":4,"type":"Int32","figures":10,"decimals":0},
+        rawRange: [0,1132396544],
+        percentRange: [0,1120403456],
+        siRange: null /* MISSING */
+      },
+      2: {
+        name: "EVENTS",
+        symbol: "na",
+        valueFormat: {"count":2,"type":"Int16","figures":10,"decimals":0},
+        rawRange: null /* MISSING */,
+        percentRange: [0,1120403456],
+        siRange: [0,1199570688]
+      },
+      3: {
+        name: "DEBUG",
+        symbol: "na",
+        valueFormat: null /* MISSING */,
+        rawRange: [0,1199570688],
+        percentRange: [0,1120403456],
+        siRange: null /* MISSING */
+      }
+    }
+  },
+	71: {
+    name: "ioType 71",
+    defaultMode: 0,
+    modes: {
+      0: {
+        name: "RAW",
+        symbol: "cnt",
+        valueFormat: {"count":3,"type":"Int8","figures":3,"decimals":0},
+        rawRange: [0,1120403456],
+        percentRange: [0,1120403456],
+        siRange: [0,1120403456]
+      },
+      1: {
+        name: "MODE1",
+        symbol: "cnt",
+        valueFormat: {"count":2,"type":"Int16","figures":3,"decimals":0},
+        rawRange: [0,1120403456],
+        percentRange: [0,1120403456],
+        siRange: [0,1120403456]
+      }
+    }
+  },
+  73: {
+    name: "ioType 73",
+    defaultMode: 0,
+    modes: {
+      0: {
+        name: "TAG",
+        symbol: "idx",
+        valueFormat: {"count":2,"type":"Int16","figures":3,"decimals":0},
+        rawRange: [0,1092616192],
+        percentRange: [0,1120403456],
+        siRange: [0,1092616192]
+      },
+      1: {
+        name: "RGB",
+        symbol: "raw",
+        valueFormat: {"count":3,"type":"Int8","figures":3,"decimals":0},
+        rawRange: [0,1092616192],
+        percentRange: [0,1120403456],
+        siRange: [0,1092616192]
+      }
+    }
+  },
+  74: {
+    name: "ioType 74",
+    defaultMode: 0,
+    modes: {
+      0: {
+        name: "PANT",
+        symbol: "idx",
+        valueFormat: {"count":1,"type":"Int8","figures":3,"decimals":0},
+        rawRange: null /* MISSING */,
+        percentRange: [0,1120403456],
+        siRange: [0,1115422720]
+      }
+    }
+  },	
 };
 
 
