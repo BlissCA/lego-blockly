@@ -47,6 +47,9 @@ function lpf2BaseName(bleName, fallback) {
   if (!raw) return fallback;
   const known = LPF2_DEFAULT_BLE_NAMES[raw.toLowerCase().replace(/\s+/g, " ")];
   if (known) return known;
+  // Mario firmware 6.x default name: "Mario hBIf" (4 characters of its own) -> "Mario"
+  const fig = /^(mario|luigi|peach) [A-Za-z0-9]{4}$/i.exec(raw);
+  if (fig) return fig[1][0].toUpperCase() + fig[1].slice(1).toLowerCase();
   let n = raw.replace(/[^A-Za-z0-9_]/g, "");          // removes spaces and anything odd
   if (!n) return fallback;
   if (/^\d/.test(n)) n = "H" + n;                      // a name must not start with a digit
@@ -1324,7 +1327,37 @@ export const LPF2_DEVICE_PROFILES = {
         siRange: [0,1115422720]
       }
     }
-  },	
+  },
+  // Mario firmware 6.5.03.0000 (owner, 2026-12-13); older firmware listed 2 modes here (FS Code, Events)
+  85: {
+    name: "ioType 85",
+    defaultMode: 0,
+    modes: {
+      0: {
+        name: "Events",
+        symbol: "na",
+        valueFormat: {"count":2,"type":"Int16","figures":5,"decimals":0},
+        rawRange: [0,1199570688],
+        percentRange: [0,1120403456],
+        siRange: [0,1199570688]
+      }
+    }
+  },
+  // Mario firmware 6.5.03.0000, port 7 (new)
+  96: {
+    name: "ioType 96",
+    defaultMode: 0,
+    modes: {
+      0: {
+        name: "Telemetry",
+        symbol: "na",
+        valueFormat: {"count":16,"type":"Int8","figures":3,"decimals":0},
+        rawRange: [0,1132396544],
+        percentRange: [0,1120403456],
+        siRange: [0,1132396544]
+      }
+    }
+  },
 };
 
 
@@ -1353,6 +1386,7 @@ export class LegoLPF2 {
     this.statusMessage = "Idle";
 
     this.portInfo = {};      // portId -> { ioType, type, modes }
+    this._marioType = null;  // Mario / Luigi / Peach found by its sensor ports (_checkMarioFigure): overrides the hub type
     this.portValues = {};    // portId -> last numeric value
     this._valueModeOf = {};  // portId -> mode of the last value actually received from the hub
     this._valueWaiters = {}; // portId -> callbacks waiting for the next value
@@ -1839,7 +1873,7 @@ export class LegoLPF2 {
 
 		// Skip motors
 		if (info.type === "motorSimple" || info.type === "motorTacho" || info.type === "motor" || info.type === "current" || info.type === "volt" || info.type === "temperature" || info.type === "rgb" || info.type === "rssi" ||
-				info.type === "marioGame" || info.type === "marioP4") {   // Mario ports not decoded yet
+				info.type === "marioGame" || info.type === "marioP4" || info.type === "marioTelemetry") {   // Mario ports not decoded yet
 				return false;
 		}
 		const d = info.type === "tiltMulti" ? 5 : 1;
@@ -2240,6 +2274,8 @@ export class LegoLPF2 {
   }
 
 	_setHubType(type) {
+			// Mario firmware 6.x reports 0x40 (the Boost code): once its sensor ports are seen, it stays a Mario
+			if (this._marioType && !MARIO_HUB_TYPES.includes(type)) type = this._marioType;
 			this.hubType = type;
 
 			// Fix Boost internal motors misclassified before hubType was known
@@ -2602,6 +2638,7 @@ export class LegoLPF2 {
     if (event === 0x01) {
       const ioType = msg[5] | (msg[6] << 8);
       this._registerPort(portId, ioType);
+			if (ioType === 0x49 || ioType === 0x4A) this._checkMarioFigure();   // barcode / pants sensor = a Mario figure
 			delete this._ledMode[portId];   // a re-attached LED starts in its default mode
 			// Ask for MODE INFO (info type 0x01): total mode count + input/output masks
 				this._pendingPortInfo++;
@@ -2822,8 +2859,11 @@ export class LegoLPF2 {
 					case 0x004A: // 74 pants: mode 0 PANT (1 x 8 bit, 6-bit code)
 							type = "marioPants";
 							break;
-					case 0x0055: // 85 unknown (FS Code / Events): not decoded yet
+					case 0x0055: // 85 unknown (FS Code / Events; firmware 6.5: Events only): not decoded yet
 							type = "marioP4";
+							break;
+					case 0x0060: // 96 Telemetry (16 x 8 bit, port 7, firmware 6.5): not decoded yet
+							type = "marioTelemetry";
 							break;
 
 					default:
@@ -3330,6 +3370,22 @@ export class LegoLPF2 {
 	//  a barcode / colour switches it back; the same for accel / gesture. Connect subscribes mode 0 of each.
 	// =====================================================================
 
+	/**
+	 * A barcode (0x49) or pants (0x4A) sensor was attached: this hub is a Mario figure, whatever hub type it
+	 * reported (firmware 6.5.03 answers 0x40, the Boost code, to the System Type property). Luigi / Peach are
+	 * told apart by the BLE name only ("Luigi xxxx"; a renamed figure counts as Mario: same sensors anyway).
+	 */
+	_checkMarioFigure() {
+		if (MARIO_HUB_TYPES.includes(this.hubType)) return;
+		const n = String(this.hubName || this.device?.name || "").toLowerCase();
+		const t = n.includes("luigi") ? 0x44 : n.includes("peach") ? 0x45 : 0x43;
+		const was = this.hubType;
+		this._marioType = t;
+		this._setHubType(t);
+		this.log(`Mario sensors found: handled as ${this.namePrefix}` +
+			(was != null ? ` (the hub reported type 0x${was.toString(16)})` : ""));
+	}
+
 	_marioState() {
 		return (this._mario ||= {
 			accel: [0, 0, 0], gesture: [0, 0], barcode: 0, color: 0, rgb: [0, 0, 0], pants: 0,
@@ -3514,10 +3570,11 @@ export class LegoLPF2 {
 
 			// ------------------------------------------------------------
 			// MARIO (0x43) / LUIGI (0x44) / PEACH (0x45) – Super Mario figures
-			// Mapped by announced ioType (bricklife/LEGO-Mario-Reveng: 0 IMU, 1 TAG, 2 PANTS, 3 GAME, 4 0x55, 6 VOLT)
+			// Mapped by announced ioType (bricklife/LEGO-Mario-Reveng: 0 IMU, 1 TAG, 2 PANTS, 3 GAME, 4 0x55, 6 VOLT;
+			// firmware 6.5 adds 7 = ioType 0x60 Telemetry)
 			// ------------------------------------------------------------
 			if (type === 0x43 || type === 0x44 || type === 0x45) {
-					const names = { 0x47: "IMU", 0x49: "TAG", 0x4A: "PANTS", 0x46: "GAME", 0x55: "P4", 0x14: "VOLT" };
+					const names = { 0x47: "IMU", 0x49: "TAG", 0x4A: "PANTS", 0x46: "GAME", 0x55: "P4", 0x60: "TELEM", 0x14: "VOLT" };
 					for (const p of Object.keys(this.portInfo).map(Number).sort((a, b) => a - b)) {
 							const n = names[this.portInfo[p].ioType];
 							if (n && this.userPortMap[n] == null) this.userPortMap[n] = p;
