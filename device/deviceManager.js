@@ -962,11 +962,23 @@ export class DeviceManager {
 
       this.lastConnectError = null;
       const handle = connect?.device;
-      const dev = await settleWithTimeout(
+      const attempt = () => settleWithTimeout(
         Promise.resolve().then(() => connectByKey(entry.key, { name, connect })),
         timeoutMs,
         () => { try { handle?.gatt?.disconnect(); } catch (_) {} }   // cancels a pending BLE connect
       );
+      let dev = await attempt();
+      // BLE, no picker: Windows gives up after ~8 s ("Connection attempt failed") when the device was not
+      // advertising at that moment (owner: Mario figure, often; the picker 1 s later worked). Try once more,
+      // after an advertisement when Chrome can watch for one.
+      if (!dev && handle && /connection attempt failed/i.test(String(this.lastConnectError?.message || this.lastConnectError || ""))) {
+        set("connecting", "retrying...");
+        console.log(`[DeviceManager] ${name}: first connect attempt failed, retrying`);
+        if (await waitForAdvertisement(handle, 8000)) {
+          this.lastConnectError = null;
+          dev = await attempt();
+        }
+      }
       if (!dev) throw this.lastConnectError || new Error("cancelled or not responding");
       if (dev.name !== name) window.logStatus?.(`${name}: the name was taken, connected as ${dev.name}`);
       if (handle && entry.info?.id) this._handles.set(entry.info.id, handle);
