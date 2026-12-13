@@ -2487,9 +2487,37 @@ const toolbox = {
                     "fields": { "TEXT": "MyLpf2Hub" }
                   }
                 }
-              }            
+              }
             }
 
+          ]
+        },
+        {
+          "kind": "category",
+          "name": "Mario",
+          "contents": [
+            { "kind": "block", "type": "lpf2_mario_barcode_new" },
+            { "kind": "block", "type": "lpf2_mario_last_barcode" },
+            { "kind": "block", "type": "lpf2_mario_barcode" },
+            { "kind": "block", "type": "lpf2_mario_color" },
+            { "kind": "block", "type": "lpf2_mario_colors", "fields": { "MARIOCOLOR": "21" } },
+            {
+              "kind": "block",
+              "type": "lpf2_mario_rgb",
+              "inputs": {
+                "CH": { "shadow": { "type": "lpf2_mario_rgb_ch", "fields": { "MARIORGB": "0" } } }
+              }
+            },
+            { "kind": "block", "type": "lpf2_mario_pants" },
+            { "kind": "block", "type": "lpf2_mario_pants_type", "fields": { "MARIOPANTS": "33" } },
+            {
+              "kind": "block",
+              "type": "lpf2_mario_accel",
+              "inputs": {
+                "AXIS": { "shadow": { "type": "lpf2_axis", "fields": { "LPF2AXIS": "0" } } }
+              }
+            },
+            { "kind": "block", "type": "lpf2_mario_gesture" }
           ]
         }
       ]

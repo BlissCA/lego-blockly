@@ -2584,6 +2584,48 @@ javascriptGenerator.forBlock["lpf2_sethubname"] = function (block) {
 `;
 };
 
+// ---------------- LPF2 → Mario (Super Mario / Luigi / Peach figures) ----------------
+javascriptGenerator.forBlock["lpf2_mario_colors"] = function (block) {
+  return [block.getFieldValue("MARIOCOLOR"), javascriptGenerator.ORDER_ATOMIC];
+};
+javascriptGenerator.forBlock["lpf2_mario_pants_type"] = function (block) {
+  return [block.getFieldValue("MARIOPANTS"), javascriptGenerator.ORDER_ATOMIC];
+};
+javascriptGenerator.forBlock["lpf2_mario_rgb_ch"] = function (block) {
+  return [block.getFieldValue("MARIORGB"), javascriptGenerator.ORDER_ATOMIC];
+};
+
+// Reporter: one driver method, no argument
+function lpf2MarioReporter(method) {
+  return function (block) {
+    const dev = block.getFieldValue("DEVICE");
+    return [`(await deviceManager.getDeviceByName("${dev}").${method}())`, javascriptGenerator.ORDER_NONE];
+  };
+}
+javascriptGenerator.forBlock["lpf2_mario_gesture"]      = lpf2MarioReporter("marioGesture");
+javascriptGenerator.forBlock["lpf2_mario_barcode"]      = lpf2MarioReporter("marioBarcode");
+javascriptGenerator.forBlock["lpf2_mario_last_barcode"] = lpf2MarioReporter("marioLastBarcode");
+javascriptGenerator.forBlock["lpf2_mario_color"]        = lpf2MarioReporter("marioColor");
+javascriptGenerator.forBlock["lpf2_mario_pants"]        = lpf2MarioReporter("marioPants");
+
+javascriptGenerator.forBlock["lpf2_mario_barcode_new"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  // === true: an optional figure that is absent returns a stand-in (truthy)
+  return [`((await deviceManager.getDeviceByName("${dev}").marioNewBarcode()) === true)`, javascriptGenerator.ORDER_NONE];
+};
+
+javascriptGenerator.forBlock["lpf2_mario_accel"] = function (block) {
+  const dev  = block.getFieldValue("DEVICE");
+  const axis = javascriptGenerator.valueToCode(block, "AXIS", javascriptGenerator.ORDER_NONE) || "0";
+  return [`((await deviceManager.getDeviceByName("${dev}").marioAccel())?.[${axis}] ?? 0)`, javascriptGenerator.ORDER_NONE];
+};
+
+javascriptGenerator.forBlock["lpf2_mario_rgb"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  const ch  = javascriptGenerator.valueToCode(block, "CH", javascriptGenerator.ORDER_NONE) || "0";
+  return [`((await deviceManager.getDeviceByName("${dev}").marioRGB())?.[${ch}] ?? 0)`, javascriptGenerator.ORDER_NONE];
+};
+
 
 
 // ---------------- SPIKE (LegoSpike3) GENERATORS ------------------

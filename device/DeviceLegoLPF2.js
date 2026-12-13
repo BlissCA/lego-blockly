@@ -39,7 +39,8 @@ const LPF2_DEFAULT_BLE_NAMES = {
   "technic move": "TechM", "technic hub": "Tech", "boost": "Boost", "hub no.4": "City",
   "handset": "Remote", "lpf2 smart hub": "WeDo2_", "train base": "Duplo",
   "spike essential": "SpkE", "spike prime": "SpkP", "mindstorms hub": "Invent",
-  "mario": "Mario", "luigi": "Luigi", "peach": "Peach", "move hub": "Boost"
+  "mario": "Mario", "luigi": "Luigi", "peach": "Peach", "move hub": "Boost",
+  "lego mario": "Mario", "lego luigi": "Luigi", "lego peach": "Peach"
 };
 function lpf2BaseName(bleName, fallback) {
   const raw = String(bleName ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
@@ -79,6 +80,13 @@ const LPF2_SENSOR = {
   prewarmMs: 30000,                 // stop trying in the background after this long
   prewarmHelpers: false             // experiment: also stream accelerometer+gyro (made the link drop when moving the hub)
 };
+
+// LEGO Super Mario / Luigi / Peach figures (see "Mario" section of the class)
+const LPF2_MARIO = {
+  modeWaitMs: 300,   // after a mode change (RGB <-> TAG, accel <-> gesture), wait this long for the first value
+  logChanges: true   // console: log every new barcode / pants / gesture value (to learn the codes)
+};
+const MARIO_HUB_TYPES = [0x43, 0x44, 0x45];   // Mario, Luigi, Peach
 
 // Technic Move Hub: the Control+ app sends two "calibration" frames to the drive channel (port 0x36) right
 // after connecting (flags byte 0x10 = INIT, then 0x08 = CALIBRATE; source: maxswinkels/42176-controller).
@@ -1728,6 +1736,7 @@ export class LegoLPF2 {
 		this._connectedAt = performance.now();
 		this._inputSetupDone = false;   // ports attached after STEP 3 are subscribed in _handleHubAttachedIO
 		this._imuLive = false;
+		this._mario = null;             // Mario figure sensor values (see the Mario section)
 		this.log("Initializing LPF2 hub...");
 
     this._readyTrackingActive = false;   // OFF until the initial attach messages are in
@@ -1829,7 +1838,8 @@ export class LegoLPF2 {
 		if (this.hubType === 0x84) return false;
 
 		// Skip motors
-		if (info.type === "motorSimple" || info.type === "motorTacho" || info.type === "motor" || info.type === "current" || info.type === "volt" || info.type === "temperature" || info.type === "rgb" || info.type === "rssi") {
+		if (info.type === "motorSimple" || info.type === "motorTacho" || info.type === "motor" || info.type === "current" || info.type === "volt" || info.type === "temperature" || info.type === "rgb" || info.type === "rssi" ||
+				info.type === "marioGame" || info.type === "marioP4") {   // Mario ports not decoded yet
 				return false;
 		}
 		const d = info.type === "tiltMulti" ? 5 : 1;
@@ -2245,8 +2255,9 @@ export class LegoLPF2 {
 
 			switch (type) {
 
+					// LWP3 System Type and Device Number (hub property 0x0B)
 					case 0x20:
-							this.namePrefix = "WeDo2_";
+							this.namePrefix = "Duplo";  // Duplo Train Base
 							break;
 
 					case 0x40:
@@ -2262,23 +2273,15 @@ export class LegoLPF2 {
 							break;
 
 					case 0x43:
-							this.namePrefix = "Mario";
+							this.namePrefix = "Mario";  // LEGO Super Mario figures
 							break;
 
 					case 0x44:
-							this.namePrefix = "Duplo";
+							this.namePrefix = "Luigi";
 							break;
 
 					case 0x45:
-							this.namePrefix = "TechS";  // Technic Small Hub
-							break;
-
-					case 0x46:
-							this.namePrefix = "Luigi";  // Technic Small Hub
-							break;
-
-					case 0x47:
-							this.namePrefix = "Peach";  // Technic Small Hub
+							this.namePrefix = "Peach";
 							break;
 
 					case 0x80:
@@ -2804,6 +2807,25 @@ export class LegoLPF2 {
 							type = "temperature";
 							break;
 
+					// ------------------------------------------------------------
+					// LEGO Super Mario / Luigi / Peach (decoded by _handleMarioValue)
+					// ------------------------------------------------------------
+					case 0x0046: // 70 game state / events (CHAL, VERS, EVENTS, DEBUG): not decoded yet
+							type = "marioGame";
+							break;
+					case 0x0047: // 71 accelerometer: mode 0 RAW (3 x 8 bit), mode 1 GEST (2 x 16 bit)
+							type = "marioAccel";
+							break;
+					case 0x0049: // 73 barcode / colour sensor: mode 0 TAG (2 x 16 bit), mode 1 RGB (3 x 8 bit)
+							type = "marioTag";
+							break;
+					case 0x004A: // 74 pants: mode 0 PANT (1 x 8 bit, 6-bit code)
+							type = "marioPants";
+							break;
+					case 0x0055: // 85 unknown (FS Code / Events): not decoded yet
+							type = "marioP4";
+							break;
+
 					default:
 							break;
 			}
@@ -2823,6 +2845,11 @@ export class LegoLPF2 {
 				// ioType 55 profile has been learned/pasted. Mode 0 = key code (Int8).
 				if (info.type === "buttons" && msg.length >= 5 && (this.activeMode[port] ?? 0) === 0) {
 					this._handleHandsetKey(port, (msg[4] << 24) >> 24);
+				}
+
+				// Mario / Luigi / Peach sensors: decoded from the raw bytes (no mode table needed)
+				if (info.type === "marioAccel" || info.type === "marioTag" || info.type === "marioPants") {
+					this._handleMarioValue(info.type, payload);
 				}
 
 				// No active mode yet → ignore early values
@@ -3291,6 +3318,128 @@ export class LegoLPF2 {
 			await this._setInputFormat(port, mode, 1, 1);
 	}
 
+	// =====================================================================
+	//  LEGO Super Mario / Luigi / Peach (hub types 0x43 / 0x44 / 0x45)
+	//  Sources: github.com/bricklife/LEGO-Mario-Reveng, node-poweredup.
+	//  IMU   port (ioType 0x47): mode 0 RAW = x, y, z (signed bytes, to check), mode 1 GEST = 2 x 16 bit (codes unknown)
+	//  TAG   port (ioType 0x49): mode 0 TAG = [barcode u16][colour u16] (0xFFFF = none), mode 1 RGB = r, g, b (unsigned)
+	//  PANTS port (ioType 0x4A): mode 0 = pants code (6 bits)
+	//  Frames are decoded from the raw bytes by their length (RAW / RGB: 3 bytes, GEST / TAG: 4), so no mode
+	//  table is needed and a frame of the old mode arriving just after a mode change still lands in the right slot.
+	//  One mode per port at a time: reading RGB switches the TAG port to RGB (no barcodes meanwhile), reading
+	//  a barcode / colour switches it back; the same for accel / gesture. Connect subscribes mode 0 of each.
+	// =====================================================================
+
+	_marioState() {
+		return (this._mario ||= {
+			accel: [0, 0, 0], gesture: [0, 0], barcode: 0, color: 0, rgb: [0, 0, 0], pants: 0,
+			lastBarcode: 0, newBarcode: false, at: {},
+			tagResync: true   // the next TAG frame only sets the state (no "new barcode"): first frame, or after RGB
+		});
+	}
+
+	_handleMarioValue(type, p) {
+		const s = this._marioState();
+		const now = performance.now();
+		const u16 = (i) => p[i] | (p[i + 1] << 8);
+		const i8 = (b) => (b << 24) >> 24;
+		const log = (text) => { if (LPF2_MARIO.logChanges) console.log(`[${this.name || this.namePrefix}] Mario ${text}`); };
+
+		if (type === "marioAccel") {
+			if (p.length === 3) {
+				s.accel = [i8(p[0]), i8(p[1]), i8(p[2])];
+				s.at.accel = now;
+			} else if (p.length >= 4) {
+				const g = [u16(0), u16(2)];
+				if (g[0] !== s.gesture[0] || g[1] !== s.gesture[1]) log(`gesture ${g[0]} ${g[1]} (0x${g[0].toString(16)} 0x${g[1].toString(16)})`);
+				s.gesture = g;
+				s.at.gesture = now;
+			}
+		} else if (type === "marioTag") {
+			if (p.length === 3) {
+				s.rgb = [p[0], p[1], p[2]];
+				s.at.rgb = now;
+			} else if (p.length >= 4) {
+				const bc = u16(0), col = u16(2);
+				const barcode = bc === 0xFFFF ? 0 : bc;
+				const color = col === 0xFFFF ? 0 : col;
+				if (barcode && barcode !== s.barcode) {
+					s.lastBarcode = barcode;
+					if (!s.tagResync) s.newBarcode = true;
+					log(`barcode ${barcode} (0x${barcode.toString(16)})`);
+				}
+				s.tagResync = false;
+				if (color !== s.color) log(`colour ${color} (0x${color.toString(16)})`);
+				s.barcode = barcode;
+				s.color = color;
+				s.at.tag = now;
+			}
+		} else if (type === "marioPants" && p.length >= 1) {
+			if (p[0] !== s.pants) log(`pants ${p[0]} (0x${p[0].toString(16)})`);
+			s.pants = p[0];
+			s.at.pants = now;
+		}
+	}
+
+	/** Mario port `portName` ("IMU", "TAG", "PANTS") in `mode`; returns the Mario state. */
+	async _marioUse(portName, mode, key) {
+		if (!MARIO_HUB_TYPES.includes(this.hubType)) throw new Error(`${this.name}: not a Mario / Luigi / Peach figure`);
+		const port = this.userPortMap[portName];
+		if (port == null || !this.portInfo[port]) throw new Error(`${this.name}: no ${portName} port`);
+		const s = this._marioState();
+		if (this.activeMode[port] === mode) return s;
+
+		// Barcode / colour are stale once the port left TAG mode; the tile already under Mario is not a new scan
+		if (key === "tag") { s.barcode = 0; s.color = 0; s.tagResync = true; }
+		const t0 = performance.now();
+		await this._setInputFormat(port, mode, 1, 1, { wait: true });
+		while ((s.at[key] ?? 0) < t0 && performance.now() - t0 < LPF2_MARIO.modeWaitMs) await _sleep(20);
+		return s;
+	}
+
+	/** [x, y, z] raw accelerometer values */
+	async marioAccel() {
+		return [...(await this._marioUse("IMU", 0, "accel")).accel];
+	}
+
+	/** Gesture code (first 16-bit value of the GEST mode; its meaning is not documented yet) */
+	async marioGesture() {
+		return (await this._marioUse("IMU", 1, "gesture")).gesture[0];
+	}
+
+	/** Barcode under the sensor now (1..210), 0 = none */
+	async marioBarcode() {
+		return (await this._marioUse("TAG", 0, "tag")).barcode;
+	}
+
+	/** Last barcode scanned (kept after Mario leaves the tile), 0 = none yet */
+	async marioLastBarcode() {
+		return (await this._marioUse("TAG", 0, "tag")).lastBarcode;
+	}
+
+	/** true once per new scan (a barcode after another one or after none), then false until the next scan */
+	async marioNewBarcode() {
+		const s = await this._marioUse("TAG", 0, "tag");
+		const v = s.newBarcode;
+		s.newBarcode = false;
+		return v;
+	}
+
+	/** Colour code under the sensor (0x13 white, 0x15 red...), 0 = none (or a barcode) */
+	async marioColor() {
+		return (await this._marioUse("TAG", 0, "tag")).color;
+	}
+
+	/** [r, g, b] 0..255 */
+	async marioRGB() {
+		return [...(await this._marioUse("TAG", 1, "rgb")).rgb];
+	}
+
+	/** Pants code (0 = none, 0x21 Mario, 0x12 fire...) */
+	async marioPants() {
+		return (await this._marioUse("PANTS", 0, "pants")).pants;
+	}
+
 
   // ---------------- Public API: Motors ----------------
 
@@ -3355,20 +3504,24 @@ export class LegoLPF2 {
 			}
 
 			// ------------------------------------------------------------
-			// DUPLO (0x44) – Duplo Train Hub
+			// DUPLO (0x20) – Duplo Train Hub
 			// ------------------------------------------------------------
-			if (type === 0x44) {
+			if (type === 0x20) {
 					if (this.portInfo[0]) this.userPortMap.A = 0; // motor
 					if (this.portInfo[1]) this.userPortMap.B = 1; // color sensor
 					return;
 			}
 
 			// ------------------------------------------------------------
-			// TECHNIC SMALL (0x45) – 2-port Technic hub
+			// MARIO (0x43) / LUIGI (0x44) / PEACH (0x45) – Super Mario figures
+			// Mapped by announced ioType (bricklife/LEGO-Mario-Reveng: 0 IMU, 1 TAG, 2 PANTS, 3 GAME, 4 0x55, 6 VOLT)
 			// ------------------------------------------------------------
-			if (type === 0x45) {
-					if (this.portInfo[0]) this.userPortMap.A = 0;
-					if (this.portInfo[1]) this.userPortMap.B = 1;
+			if (type === 0x43 || type === 0x44 || type === 0x45) {
+					const names = { 0x47: "IMU", 0x49: "TAG", 0x4A: "PANTS", 0x46: "GAME", 0x55: "P4", 0x14: "VOLT" };
+					for (const p of Object.keys(this.portInfo).map(Number).sort((a, b) => a - b)) {
+							const n = names[this.portInfo[p].ioType];
+							if (n && this.userPortMap[n] == null) this.userPortMap[n] = p;
+					}
 					return;
 			}
 
@@ -3525,7 +3678,7 @@ export class LegoLPF2 {
 			combined: !!(this.userPortMap.AB || this.userPortMap.CD)
 		};
 
-		if (type === 0x41 || type === 0x44 || type === 0x43 || type === 100 || type === 0x80 || type === 0x84) {
+		if (type === 0x41 || type === 0x20 || type === 100 || type === 0x80 || type === 0x84) {
 			this.motorCaps.angle = true;
 			this.motorCaps.goto  = true;
 			this.motorCaps.time  = true;

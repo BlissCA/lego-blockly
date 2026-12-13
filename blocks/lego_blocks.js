@@ -889,6 +889,14 @@ function getTechnicMoveDropdown() {
   return deviceOptions(this, list, 'No Technic Move');
 }
 
+// Only LEGO Super Mario figures (LPF2 driver: Mario / Luigi / Peach)
+function getMarioDropdown() {
+  const devices = window.deviceManager?.listedDevices?.() || [];
+  const list = devices.filter(d => d.constructor.name === "LegoLPF2" && ["Mario", "Luigi", "Peach"].includes(d.namePrefix));
+
+  return deviceOptions(this, list, 'No Mario');
+}
+
 // Only LEGO WeDo 2.0 devices
 function getWeDo2Dropdown() {
   const devices = window.deviceManager?.listedDevices?.() || [];
@@ -989,6 +997,7 @@ getVLLDropdown.isDeviceDropdown = true;
 getLPF2Dropdown.isDeviceDropdown = true;
 getSpike3Dropdown.isDeviceDropdown = true;
 getTechnicMoveDropdown.isDeviceDropdown = true;
+getMarioDropdown.isDeviceDropdown = true;
 getWeDo2Dropdown.isDeviceDropdown = true;
 getTPadDropdown.isDeviceDropdown = true;
 getSBrickDropdown.isDeviceDropdown = true;
@@ -3503,9 +3512,95 @@ window.addEventListener("load", () => {
       "nextStatement": null,
       "colour": 80,
       "tooltip": "Set the hub's advertising name"
+    },
+
+    // ---------------- LPF2 → Mario (LEGO Super Mario / Luigi / Peach figures) ----------------
+    {
+      "type": "lpf2_mario_accel",
+      "message0": "%1 Mario accel axis %2",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown },
+        { "type": "input_value", "name": "AXIS", "check": "Number" }
+      ],
+      "inputsInline": true,
+      "output": "Number",
+      "colour": 80,
+      "tooltip": "Raw accelerometer value of the axis (X=0, Y=1, Z=2)."
+    },
+    {
+      "type": "lpf2_mario_gesture",
+      "message0": "%1 Mario gesture",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown }
+      ],
+      "output": "Number",
+      "colour": 80,
+      "tooltip": "Gesture code (codes not documented yet: the console logs every new value). Switches the accelerometer to gesture mode: accel values are not updated until an accel block switches it back."
+    },
+    {
+      "type": "lpf2_mario_barcode",
+      "message0": "%1 Mario barcode",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown }
+      ],
+      "output": "Number",
+      "colour": 80,
+      "tooltip": "Barcode tile under Mario now (1-210), 0 = none."
+    },
+    {
+      "type": "lpf2_mario_last_barcode",
+      "message0": "%1 Mario last barcode",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown }
+      ],
+      "output": "Number",
+      "colour": 80,
+      "tooltip": "Last barcode tile scanned (kept after Mario leaves the tile), 0 = none yet."
+    },
+    {
+      "type": "lpf2_mario_barcode_new",
+      "message0": "%1 Mario new barcode scanned?",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown }
+      ],
+      "output": "Boolean",
+      "colour": 80,
+      "tooltip": "True once for each new scan (the same tile scanned again after leaving it counts too), then false until the next scan. Read the number with 'last barcode'."
+    },
+    {
+      "type": "lpf2_mario_color",
+      "message0": "%1 Mario color",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown }
+      ],
+      "output": "Number",
+      "colour": 80,
+      "tooltip": "Color code under Mario, 0 = none (or a barcode). Compare it with the Mario color block."
+    },
+    {
+      "type": "lpf2_mario_rgb",
+      "message0": "%1 Mario RGB %2",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown },
+        { "type": "input_value", "name": "CH", "check": "Number" }
+      ],
+      "inputsInline": true,
+      "output": "Number",
+      "colour": 80,
+      "tooltip": "Raw red / green / blue value 0-255. Switches the sensor to RGB mode: no barcodes / colors are seen until a barcode or color block switches it back."
+    },
+    {
+      "type": "lpf2_mario_pants",
+      "message0": "%1 Mario pants",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown }
+      ],
+      "output": "Number",
+      "colour": 80,
+      "tooltip": "Pants code, 0 = none. Compare it with the Mario pants block."
     }
 
-  ]);  
+  ]);
 
   // ---------------- SPIKE (LegoSpike3) BLOCKS ----------------
   Blockly.defineBlocksWithJsonArray([
@@ -8777,6 +8872,49 @@ Blockly.Blocks['lpf2_axis'] = {
     this.setOutput(true, "Number");
     this.setColour(80);
     this.setTooltip("Returns a predefined constant value for LPF2 axis (X=0, Y=1, Z=2).");
+  }
+};
+
+// Mario color codes (TAG mode, second 16-bit value; bricklife/LEGO-Mario-Reveng)
+Blockly.Blocks['lpf2_mario_colors'] = {
+  init: function() {
+    this.appendDummyInput()
+      .appendField(new Blockly.FieldDropdown([
+        ["Red", "21"], ["Blue", "23"], ["Yellow", "24"], ["Green", "37"], ["White", "19"], ["Black", "26"],
+        ["Brown", "106"], ["Purple", "268"], ["Nougat", "312"], ["Cyan", "322"], ["None", "0"]
+      ]), "MARIOCOLOR");
+
+    this.setOutput(true, "Number");
+    this.setColour(80);
+    this.setTooltip("Mario color code: Red 21, Blue 23, Yellow 24, Green 37, White 19, Black 26, Brown 106, Purple 268, Nougat 312, Cyan 322, None 0.");
+  }
+};
+
+// Mario pants codes (bricklife/LEGO-Mario-Reveng)
+Blockly.Blocks['lpf2_mario_pants_type'] = {
+  init: function() {
+    this.appendDummyInput()
+      .appendField(new Blockly.FieldDropdown([
+        ["Mario", "33"], ["Luigi", "5"], ["Peach", "24"], ["Fire", "18"], ["Ice", "35"], ["Cat", "17"],
+        ["Propeller", "12"], ["Tanooki", "10"], ["Bee", "3"], ["Frog", "6"], ["Penguin", "20"], ["Builder", "34"],
+        ["None", "0"]
+      ]), "MARIOPANTS");
+
+    this.setOutput(true, "Number");
+    this.setColour(80);
+    this.setTooltip("Mario pants code: Mario 33, Luigi 5, Peach 24, Fire 18, Ice 35, Cat 17, Propeller 12, Tanooki 10, Bee 3, Frog 6, Penguin 20, Builder 34, None 0.");
+  }
+};
+
+// Mario RGB channel
+Blockly.Blocks['lpf2_mario_rgb_ch'] = {
+  init: function() {
+    this.appendDummyInput()
+      .appendField(new Blockly.FieldDropdown([["R", "0"], ["G", "1"], ["B", "2"]]), "MARIORGB");
+
+    this.setOutput(true, "Number");
+    this.setColour(80);
+    this.setTooltip("RGB channel (R=0, G=1, B=2).");
   }
 };
 
