@@ -87,7 +87,8 @@ const LPF2_SENSOR = {
 // LEGO Super Mario / Luigi / Peach figures (see "Mario" section of the class)
 const LPF2_MARIO = {
   modeWaitMs: 300,   // after a mode change (RGB <-> TAG, accel <-> gesture), wait this long for the first value
-  logChanges: true   // console: log every new barcode / pants / gesture value (to learn the codes)
+  logChanges: true,   // console: log every new barcode / pants / gesture value (to learn the codes)
+  keepAliveMs: 5000 // ask the battery level this often while connected (0 = off): try against the figure dropping the link
 };
 const MARIO_HUB_TYPES = [0x43, 0x44, 0x45];   // Mario, Luigi, Peach
 
@@ -2521,6 +2522,12 @@ export class LegoLPF2 {
 				}
         this._handleHubAttachedIO(msg);
         break;
+			case 0x02: { // Hub Action sent by the hub (LWP3: 0x30 will switch off, 0x31 will disconnect, 0x32 boot mode)
+				const a = msg[3];
+				const what = { 0x30: "will switch off", 0x31: "will disconnect", 0x32: "will go into boot mode" }[a] || `action 0x${a?.toString(16)}`;
+				this.log(`Hub says: ${what}`);
+				break;
+			}
 			case 0x05: // Generic error message
 						this._handleHubError(msg);
 						break;
@@ -2608,6 +2615,8 @@ export class LegoLPF2 {
 			this._setButtonState("GREEN", (msg[5] | 0) !== 0);
 			return;
 		}
+
+		if (property === 0x06 && op === 0x06 && msg.length >= 6) { this.batteryPct = msg[5]; return; }   // battery % (Mario keep-alive)
 
 		if (property === 0x0B) {
 			// Format A (Spike/Technic): len >= 6, hubType in msg[5]
@@ -3384,6 +3393,22 @@ export class LegoLPF2 {
 		this._setHubType(t);
 		this.log(`Mario sensors found: handled as ${this.namePrefix}` +
 			(was != null ? ` (the hub reported type 0x${was.toString(16)})` : ""));
+		this._startMarioKeepAlive();
+	}
+
+	/** Battery level request every LPF2_MARIO.keepAliveMs while connected; stops by itself after a disconnect */
+	_startMarioKeepAlive() {
+		if (this._marioKeepAlive || !(LPF2_MARIO.keepAliveMs > 0)) return;
+		const t0 = Date.now();
+		this._marioKeepAlive = setInterval(() => {
+			if (!this.queueActive || !this.device?.gatt?.connected) {
+				clearInterval(this._marioKeepAlive);
+				this._marioKeepAlive = null;
+				console.log(`[${this.name}] Mario link ended after ${Math.round((Date.now() - t0) / 1000)} s, last battery ${this.batteryPct ?? "?"} %`);
+				return;
+			}
+			this._write(new Uint8Array([0x05, 0x00, 0x01, 0x06, 0x05])).catch(() => {});
+		}, LPF2_MARIO.keepAliveMs);
 	}
 
 	_marioState() {
