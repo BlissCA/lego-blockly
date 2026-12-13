@@ -3400,11 +3400,12 @@ export class LegoLPF2 {
 	_startMarioKeepAlive() {
 		if (this._marioKeepAlive || !(LPF2_MARIO.keepAliveMs > 0)) return;
 		const t0 = Date.now();
+		const name = this.name;   // cleared when the device is removed
 		this._marioKeepAlive = setInterval(() => {
 			if (!this.queueActive || !this.device?.gatt?.connected) {
 				clearInterval(this._marioKeepAlive);
 				this._marioKeepAlive = null;
-				console.log(`[${this.name}] Mario link ended after ${Math.round((Date.now() - t0) / 1000)} s, last battery ${this.batteryPct ?? "?"} %`);
+				console.log(`[${name}] Mario link ended after ${Math.round((Date.now() - t0) / 1000)} s, last battery ${this.batteryPct ?? "?"} %`);
 				return;
 			}
 			this._write(new Uint8Array([0x05, 0x00, 0x01, 0x06, 0x05])).catch(() => {});
