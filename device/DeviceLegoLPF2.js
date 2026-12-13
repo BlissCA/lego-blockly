@@ -3388,7 +3388,7 @@ export class LegoLPF2 {
 
 	_marioState() {
 		return (this._mario ||= {
-			accel: [0, 0, 0], gesture: [0, 0], barcode: 0, color: 0, rgb: [0, 0, 0], pants: 0,
+			accel: [0, 0, 0], gesture: [0, 0], gestureSeen: 0, barcode: 0, color: 0, rgb: [0, 0, 0], pants: 0,
 			lastBarcode: 0, newBarcode: false, at: {},
 			tagResync: true   // the next TAG frame only sets the state (no "new barcode"): first frame, or after RGB
 		});
@@ -3409,6 +3409,7 @@ export class LegoLPF2 {
 				const g = [u16(0), u16(2)];
 				if (g[0] !== s.gesture[0] || g[1] !== s.gesture[1]) log(`gesture ${g[0]} ${g[1]} (0x${g[0].toString(16)} 0x${g[1].toString(16)})`);
 				s.gesture = g;
+				s.gestureSeen |= g[0];   // a gesture frame lasts ~60 ms: keep its bits until the program reads them
 				s.at.gesture = now;
 			}
 		} else if (type === "marioTag") {
@@ -3447,6 +3448,7 @@ export class LegoLPF2 {
 
 		// Barcode / colour are stale once the port left TAG mode; the tile already under Mario is not a new scan
 		if (key === "tag") { s.barcode = 0; s.color = 0; s.tagResync = true; }
+		if (key === "gesture") s.gestureSeen = 0;
 		const t0 = performance.now();
 		await this._setInputFormat(port, mode, 1, 1, { wait: true });
 		while ((s.at[key] ?? 0) < t0 && performance.now() - t0 < LPF2_MARIO.modeWaitMs) await _sleep(20);
@@ -3458,9 +3460,17 @@ export class LegoLPF2 {
 		return [...(await this._marioUse("IMU", 0, "accel")).accel];
 	}
 
-	/** Gesture code (first 16-bit value of the GEST mode; its meaning is not documented yet) */
+	/**
+	 * Gesture bits seen since the last read (OR of the first 16-bit value of every GEST frame), then cleared.
+	 * A gesture is sent for ~60 ms only, so a plain "value now" would miss most of them. Owner (fw 6.5):
+	 * 0x100 / 0x2100 turning on a flat surface, 0x8000 jump / sudden move, 1 / 2 / 4 around it; the second
+	 * value always equals the first. Switching from accel to gesture starts with nothing seen.
+	 */
 	async marioGesture() {
-		return (await this._marioUse("IMU", 1, "gesture")).gesture[0];
+		const s = await this._marioUse("IMU", 1, "gesture");
+		const v = s.gestureSeen;
+		s.gestureSeen = 0;
+		return v;
 	}
 
 	/** Barcode under the sensor now (1..210), 0 = none */
