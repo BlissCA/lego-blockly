@@ -2993,12 +2993,13 @@ export class LegoLPF2 {
 	}
 
   _handlePortValueCombined(msg) {
-    // [len][hub][0x46][port][Mode/DataSet bit pointer u16][values of the entries whose bit is set, in order]
+    // [len][hub][0x46][port][Mode/DataSet bit pointer u16, HIGH byte first][values of the entries whose bit is set, in order]
+    // (Mario fw 6.5: all 5 entries = 00 1f; read little-endian it gave 0x1f00 and nothing was decoded)
     if (msg.length < 6) return;
     const port = msg[3];
     const c = this._marioCombo?.[port];
     if (!c) return;
-    this._marioComboDecode(c, msg[4] | (msg[5] << 8), msg.subarray(6));
+    this._marioComboDecode(c, (msg[4] << 8) | msg[5], msg.subarray(6));
   }
 
   _booleanFromValue(portId, value) {
