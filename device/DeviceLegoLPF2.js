@@ -88,7 +88,8 @@ const LPF2_SENSOR = {
 const LPF2_MARIO = {
   modeWaitMs: 300,   // after a mode change (RGB <-> TAG, accel <-> gesture), wait this long for the first value
   logChanges: true,   // console: log every new barcode / pants / gesture value (to learn the codes)
-  keepAliveMs: 5000 // ask the battery level this often while connected (0 = off): try against the figure dropping the link
+  gestureHoldMs: 500, // a gesture bit back within this time of its last frame is the same gesture (a jump sends 0x8000 2-3 times)
+  keepAliveMs: 0     // ask the battery level this often while connected (0 = off); the drops it was tried against were a faulty USB hub
 };
 const MARIO_HUB_TYPES = [0x43, 0x44, 0x45];   // Mario, Luigi, Peach
 
@@ -3435,7 +3436,14 @@ export class LegoLPF2 {
 				const g = [u16(0), u16(2)];
 				if (g[0] !== s.gesture[0] || g[1] !== s.gesture[1]) log(`gesture ${g[0]} ${g[1]} (0x${g[0].toString(16)} 0x${g[1].toString(16)})`);
 				s.gesture = g;
-				s.gestureSeen |= g[0];   // a gesture frame lasts ~60 ms: keep its bits until the program reads them
+				// A gesture frame lasts ~60 ms: keep its bits until the program reads them. A bit seen again within
+				// gestureHoldMs of its last frame is the same gesture (one jump = 2-3 frames 0x8000, 250-300 ms apart).
+				const last = (s.gestureAt ||= {});
+				for (let bit = 1; bit <= 0x8000; bit <<= 1) {
+					if (!(g[0] & bit)) continue;
+					if (!(now - (last[bit] ?? -Infinity) < LPF2_MARIO.gestureHoldMs)) s.gestureSeen |= bit;
+					last[bit] = now;
+				}
 				s.at.gesture = now;
 			}
 		} else if (type === "marioTag") {

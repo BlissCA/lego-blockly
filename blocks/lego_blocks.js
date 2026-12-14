@@ -3535,7 +3535,7 @@ window.addEventListener("load", () => {
       ],
       "output": "Number",
       "colour": 80,
-      "tooltip": "Gesture bits seen since the last read (0 = none), then cleared: a gesture lasts only ~60 ms. Seen so far: 256 or 8448 = turning on a table, 32768 = jump / sudden move; test one bit with: (gesture % (2 * bit)) >= bit. Switches the accelerometer to gesture mode: accel values are not updated until an accel block switches it back."
+      "tooltip": "Gesture bits seen since the last read (0 = none), then cleared: a gesture lasts only ~60 ms. Seen so far: 256 or 8448 = turning on a table, 32768 = jump / sudden move, 1024 = knock on the table; test one bit with: (gesture % (2 * bit)) >= bit. Switches the accelerometer to gesture mode: accel values are not updated until an accel block switches it back."
     },
     {
       "type": "lpf2_mario_barcode",
