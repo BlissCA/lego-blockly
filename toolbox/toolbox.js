@@ -2524,6 +2524,7 @@ const toolbox = {
                 "AXIS": { "shadow": { "type": "lpf2_axis", "fields": { "LPF2AXIS": "0" } } }
               }
             },
+            { "kind": "block", "type": "lpf2_mario_gesture_check" },
             { "kind": "block", "type": "lpf2_mario_gesture" }
           ]
         }

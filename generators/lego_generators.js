@@ -2624,6 +2624,13 @@ javascriptGenerator.forBlock["lpf2_mario_color_check"] = function (block) {
   return [`((await ${d}.marioColor()) == (${color}) && !${d}.isAbsent)`, javascriptGenerator.ORDER_NONE];
 };
 
+javascriptGenerator.forBlock["lpf2_mario_gesture_check"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  const g = JSON.stringify(block.getFieldValue("GESTURE") || "LEFT");
+  // === true: an optional figure that is absent returns a stand-in (truthy)
+  return [`((await deviceManager.getDeviceByName("${dev}").marioGestureWas(${g})) === true)`, javascriptGenerator.ORDER_NONE];
+};
+
 javascriptGenerator.forBlock["lpf2_mario_accel"] = function (block) {
   const dev  = block.getFieldValue("DEVICE");
   const axis = javascriptGenerator.valueToCode(block, "AXIS", javascriptGenerator.ORDER_NONE) || "0";

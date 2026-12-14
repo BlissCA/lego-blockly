@@ -88,7 +88,6 @@ const LPF2_SENSOR = {
 const LPF2_MARIO = {
   modeWaitMs: 300,   // after a mode change (RGB <-> TAG, accel <-> gesture), wait this long for the first value
   logChanges: true,   // console: log every new barcode / pants / gesture value (to learn the codes)
-  gestureHoldMs: 500, // a gesture bit back within this time of its last frame is the same gesture (a jump sends 0x8000 2-3 times)
   keepAliveMs: 0     // ask the battery level this often while connected (0 = off); the drops it was tried against were a faulty USB hub
 };
 const MARIO_HUB_TYPES = [0x43, 0x44, 0x45];   // Mario, Luigi, Peach
@@ -3436,14 +3435,13 @@ export class LegoLPF2 {
 				const g = [u16(0), u16(2)];
 				if (g[0] !== s.gesture[0] || g[1] !== s.gesture[1]) log(`gesture ${g[0]} ${g[1]} (0x${g[0].toString(16)} 0x${g[1].toString(16)})`);
 				s.gesture = g;
-				// A gesture frame lasts ~60 ms: keep its bits until the program reads them. A bit seen again within
-				// gestureHoldMs of its last frame is the same gesture (one jump = 2-3 frames 0x8000, 250-300 ms apart).
-				const last = (s.gestureAt ||= {});
-				for (let bit = 1; bit <= 0x8000; bit <<= 1) {
-					if (!(g[0] & bit)) continue;
-					if (!(now - (last[bit] ?? -Infinity) < LPF2_MARIO.gestureHoldMs)) s.gestureSeen |= bit;
-					last[bit] = now;
-				}
+				// A gesture frame lasts ~60 ms: keep it until the program reads it. gestureSeen = all bits since the
+				// last number read; gestureEv = one flag per gesture, each cleared by its own "seen?" read.
+				s.gestureSeen |= g[0];
+				const ev = (s.gestureEv ||= {});
+				for (let bit = 1; bit <= 0x8000; bit <<= 1) if (g[0] & bit) ev[bit] = true;
+				if ((g[0] & 0x100) && !(g[0] & 0x2000)) ev.LEFT = true;   // owner: 0x100 = turn left,
+				if (g[0] & 0x2000) ev.RIGHT = true;                         // 0x2000 (with 0x100: 0x2100) = turn right
 				s.at.gesture = now;
 			}
 		} else if (type === "marioTag") {
@@ -3484,7 +3482,7 @@ export class LegoLPF2 {
 
 		// Barcode / colour are stale once the port left TAG mode; the tile already under Mario is not a new scan
 		if (key === "tag") { s.barcode = 0; s.color = 0; s.tagResync = true; }
-		if (key === "gesture") s.gestureSeen = 0;
+		if (key === "gesture") { s.gestureSeen = 0; s.gestureEv = {}; }
 		const t0 = performance.now();
 		await this._setInputFormat(port, mode, 1, 1, { wait: true });
 		while ((s.at[key] ?? 0) < t0 && performance.now() - t0 < LPF2_MARIO.modeWaitMs) await _sleep(20);
@@ -3499,13 +3497,25 @@ export class LegoLPF2 {
 	/**
 	 * Gesture bits seen since the last read (OR of the first 16-bit value of every GEST frame), then cleared.
 	 * A gesture is sent for ~60 ms only, so a plain "value now" would miss most of them. Owner (fw 6.5):
-	 * 0x100 / 0x2100 turning on a flat surface, 0x8000 jump / sudden move, 1 / 2 / 4 around it; the second
-	 * value always equals the first. Switching from accel to gesture starts with nothing seen.
+	 * 1 (often with others), 4 quick tilt ("ninja kick" sound), 8 flip, 0x20 fall on the back, 0x100 turn left,
+	 * 0x2000 (0x2100) turn right, 0x8000 many moves (jumps, big and small); the second value always equals the first. Switching from accel to gesture starts with nothing seen.
 	 */
 	async marioGesture() {
 		const s = await this._marioUse("IMU", 1, "gesture");
 		const v = s.gestureSeen;
 		s.gestureSeen = 0;
+		return v;
+	}
+
+	/**
+	 * true once if this gesture was seen since its last check (or Run), then false until it comes again; each gesture
+	 * has its own flag, so several checks in one loop all see it. `kind` = "LEFT", "RIGHT" or a bit value (1, 4, 0x8000...).
+	 */
+	async marioGestureWas(kind) {
+		const s = await this._marioUse("IMU", 1, "gesture");
+		const k = String(kind).toUpperCase() === "LEFT" ? "LEFT" : String(kind).toUpperCase() === "RIGHT" ? "RIGHT" : (Number(kind) | 0);
+		const v = !!s.gestureEv?.[k];
+		if (s.gestureEv) delete s.gestureEv[k];
 		return v;
 	}
 
@@ -4387,6 +4397,7 @@ export class LegoLPF2 {
       this._mario.newBarcode = false;
       this._mario.colorNew = {};
       this._mario.gestureSeen = 0;
+      this._mario.gestureEv = {};
     }
   }
 

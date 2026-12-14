@@ -3528,6 +3528,21 @@ window.addEventListener("load", () => {
       "tooltip": "Raw accelerometer value of the axis (X=0, Y=1, Z=2)."
     },
     {
+      "type": "lpf2_mario_gesture_check",
+      "message0": "%1 Mario gesture %2 seen?",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown },
+        { "type": "field_dropdown", "name": "GESTURE", "options": [
+          ["turn left", "LEFT"], ["turn right", "RIGHT"], ["kick (quick tilt)", "4"], ["flip", "8"],
+          ["fall on the back", "32"], ["move (32768)", "32768"], ["bit 1", "1"], ["bit 2", "2"], ["bit 16", "16"],
+          ["bit 1024", "1024"], ["bit 4096", "4096"]
+        ] }
+      ],
+      "output": "Boolean",
+      "colour": 80,
+      "tooltip": "True once if Mario made this gesture since the last check of this same gesture (or Run), then false until he makes it again. Each gesture is kept apart, so several checks in one loop all work. Switches the accelerometer to gesture mode (accel values stop until an accel block)."
+    },
+    {
       "type": "lpf2_mario_gesture",
       "message0": "%1 Mario gesture",
       "args0": [
@@ -3535,7 +3550,7 @@ window.addEventListener("load", () => {
       ],
       "output": "Number",
       "colour": 80,
-      "tooltip": "Gesture bits seen since the last read (0 = none), then cleared: a gesture lasts only ~60 ms. Seen so far: 256 or 8448 = turning on a table, 32768 = jump / sudden move, 1024 = knock on the table; test one bit with: (gesture % (2 * bit)) >= bit. Switches the accelerometer to gesture mode: accel values are not updated until an accel block switches it back."
+      "tooltip": "All gesture bits seen since the last read of this block (0 = none), then cleared: a gesture lasts only ~60 ms. To test several gestures in one loop, use 'Mario gesture ... seen?' (each gesture is kept apart). Bits: 1, 4 = quick tilt (kick), 8 = flip, 32 = fall on the back, 256 = turn left, 8192 (8448) = turn right, 32768 = many moves (jumps...). Switches the accelerometer to gesture mode: accel values are not updated until an accel block switches it back."
     },
     {
       "type": "lpf2_mario_barcode",
