@@ -88,7 +88,7 @@ const LPF2_SENSOR = {
 export const LPF2_MARIO = {   // exported for the headless tests
   modeWaitMs: 300,   // after a mode change (RGB <-> TAG, accel <-> gesture), wait this long for the first value
   logChanges: true,   // console: log every new barcode / pants / gesture value (to learn the codes)
-  combined: true,     // try LWP3 combined mode at connect (accel + gesture, barcode/colour + RGB together); falls back to one mode per port
+  combined: false,    // LWP3 combined mode at connect (accel + gesture, barcode/colour + RGB together). Off: on Mario fw 6.5 G / B froze, gestures lagged, the link dropped
   keepAliveMs: 0     // ask the battery level this often while connected (0 = off); the drops it was tried against were a faulty USB hub
 };
 const MARIO_HUB_TYPES = [0x43, 0x44, 0x45];   // Mario, Luigi, Peach
