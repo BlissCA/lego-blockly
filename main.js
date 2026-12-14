@@ -1281,6 +1281,7 @@ document.getElementById("runBtn").onclick = async () => {
 
   window.stopRequested = false;
   window.deviceManager.clearOptional?.();
+  window.deviceManager.programStarting?.();   // "was pressed" / "new scan" memories from before Run are dropped
   window.topicBus?.start();   // topics: collect from now on, every slot empty
   window.mqttClient?.start();   // MQTT: no subscriptions, no values (the connection stays)
 

@@ -226,6 +226,14 @@ export class DeviceManager {
     for (const d of this.devices) d.clearCubeOptional?.();   // Circuit Cubes gateway: optional cubes
   }
 
+  /** Called when a program starts (Run): each driver drops the events it kept while no program ran
+   *  ("was pressed", "new barcode", "colour was"...), so they cannot trigger actions at once. */
+  programStarting() {
+    for (const d of this.devices) {
+      try { d.onProgramStart?.(); } catch (e) { console.warn(`[DeviceManager] ${d.name}: onProgramStart failed`, e); }
+    }
+  }
+
   setOptional(name) {
     name = String(name ?? "").trim();
     if (!name) return;

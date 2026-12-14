@@ -4380,6 +4380,16 @@ export class LegoLPF2 {
     this._buttonLatch = {};
   }
 
+  /** Run: forget presses / Mario scans and gestures made while no program ran (deviceManager.programStarting) */
+  onProgramStart() {
+    this.clearButtonLatch();
+    if (this._mario) {
+      this._mario.newBarcode = false;
+      this._mario.colorNew = {};
+      this._mario.gestureSeen = 0;
+    }
+  }
+
   /** e.g. ["A_PLUS", "B_RED"] */
   getPressedButtons() {
     return HANDSET_BUTTONS.filter(n => this.buttons[n]);
