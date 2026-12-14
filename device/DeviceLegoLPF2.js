@@ -85,9 +85,10 @@ const LPF2_SENSOR = {
 };
 
 // LEGO Super Mario / Luigi / Peach figures (see "Mario" section of the class)
-const LPF2_MARIO = {
+export const LPF2_MARIO = {   // exported for the headless tests
   modeWaitMs: 300,   // after a mode change (RGB <-> TAG, accel <-> gesture), wait this long for the first value
   logChanges: true,   // console: log every new barcode / pants / gesture value (to learn the codes)
+  combined: true,     // try LWP3 combined mode at connect (accel + gesture, barcode/colour + RGB together); falls back to one mode per port
   keepAliveMs: 0     // ask the battery level this often while connected (0 = off); the drops it was tried against were a faulty USB hub
 };
 const MARIO_HUB_TYPES = [0x43, 0x44, 0x45];   // Mario, Luigi, Peach
@@ -1772,6 +1773,7 @@ export class LegoLPF2 {
 		this._inputSetupDone = false;   // ports attached after STEP 3 are subscribed in _handleHubAttachedIO
 		this._imuLive = false;
 		this._mario = null;             // Mario figure sensor values (see the Mario section)
+		this._marioCombo = {};          // port -> combined-mode state (Mario IMU / TAG ports)
 		this.log("Initializing LPF2 hub...");
 
     this._readyTrackingActive = false;   // OFF until the initial attach messages are in
@@ -1876,6 +1878,11 @@ export class LegoLPF2 {
 		if (info.type === "motorSimple" || info.type === "motorTacho" || info.type === "motor" || info.type === "current" || info.type === "volt" || info.type === "temperature" || info.type === "rgb" || info.type === "rssi" ||
 				info.type === "marioGame" || info.type === "marioP4" || info.type === "marioTelemetry") {   // Mario ports not decoded yet
 				return false;
+		}
+		// Mario: both modes of the IMU / TAG port at once (trial); one mode at a time if the figure refuses
+		if ((info.type === "marioAccel" || info.type === "marioTag") && LPF2_MARIO.combined) {
+			this._marioCombine(port).catch(e => this.log(`Mario combined mode on port ${port}: ${e?.message || e}`));
+			return true;
 		}
 		const d = info.type === "tiltMulti" ? 5 : 1;
 
@@ -2986,7 +2993,12 @@ export class LegoLPF2 {
 	}
 
   _handlePortValueCombined(msg) {
-    // For now, we ignore combined values; can be extended later.
+    // [len][hub][0x46][port][Mode/DataSet bit pointer u16][values of the entries whose bit is set, in order]
+    if (msg.length < 6) return;
+    const port = msg[3];
+    const c = this._marioCombo?.[port];
+    if (!c) return;
+    this._marioComboDecode(c, msg[4] | (msg[5] << 8), msg.subarray(6));
   }
 
   _booleanFromValue(portId, value) {
@@ -3472,12 +3484,74 @@ export class LegoLPF2 {
 		}
 	}
 
+	/**
+	 * LWP3 combined mode (trial): both modes of the IMU port (RAW x, y, z + gesture) or of the TAG port
+	 * (barcode, colour + R, G, B) in one stream, so no mode switch is needed. Lock (0x42 sub 0x02), each mode
+	 * set with 0x41, the list of mode / dataset entries (0x42 sub 0x01, combination 0), unlock + start
+	 * (0x42 sub 0x03). Values come as Port Value Combined (0x46). No frame within 1.5 s -> one mode at a time.
+	 */
+	async _marioCombine(port) {
+		const info = this.portInfo[port];
+		const accel = info?.type === "marioAccel";
+		const groups = accel ? [{ mode: 0, n: 3, size: 1 }, { mode: 1, n: 2, size: 2 }]
+		                     : [{ mode: 0, n: 2, size: 2 }, { mode: 1, n: 3, size: 1 }];
+		const entries = [];
+		groups.forEach((g, gi) => { for (let ds = 0; ds < g.n; ds++) entries.push({ g: gi, ds, size: g.size }); });
+		const c = { type: info.type, entries, bytes: entries.map(e => new Uint8Array(e.size)), frames: 0, active: false };
+		const h = this.hubId || 0x00;
+		(this._marioCombo ||= {})[port] = c;
+
+		await this._write(new Uint8Array([0x05, h, 0x42, port, 0x02]));                    // lock
+		for (const g of groups) await this._setInputFormat(port, g.mode, 1, 1);
+		const set = entries.map(e => (groups[e.g].mode << 4) | e.ds);
+		await this._write(new Uint8Array([6 + set.length, h, 0x42, port, 0x01, 0x00, ...set]));   // combination 0
+		await this._write(new Uint8Array([0x05, h, 0x42, port, 0x03]));                    // unlock, multi-update on
+		this.activeMode[port] = "combined";
+
+		const t0 = performance.now();
+		while (!c.frames && performance.now() - t0 < 1500 && this.queueActive) await _sleep(50);
+		const what = accel ? "accel + gesture" : "barcode / colour + RGB";
+		if (c.frames) {
+			c.active = true;
+			this.log(`Mario: port ${port} in combined mode (${what})`);
+			return;
+		}
+		delete this._marioCombo[port];
+		if (!this.queueActive) return;
+		this.log(`Mario: port ${port} gave no combined values: one mode at a time (${what})`);
+		await this._setInputFormat(port, 0, 1, 1);
+	}
+
+	/** One Port Value Combined frame: keep each entry's bytes, rebuild the single-mode frame of each mode that changed */
+	_marioComboDecode(c, mask, data) {
+		if (!c.frames && LPF2_MARIO.logChanges) {
+			console.log(`[${this.name}] Mario first combined frame: mask 0x${mask.toString(16)} data ${Array.from(data).map(b => b.toString(16).padStart(2, "0")).join(" ")}`);
+		}
+		c.frames++;
+		let i = 0;
+		const touched = new Set();
+		c.entries.forEach((e, k) => {
+			if (!(mask & (1 << k)) || i + e.size > data.length) return;
+			c.bytes[k] = data.slice(i, i + e.size);
+			i += e.size;
+			touched.add(e.g);
+		});
+		for (const g of touched) {
+			const parts = c.bytes.filter((_, k) => c.entries[k].g === g);
+			const p = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
+			let o = 0;
+			for (const b of parts) { p.set(b, o); o += b.length; }
+			this._handleMarioValue(c.type, p);
+		}
+	}
+
 	/** Mario port `portName` ("IMU", "TAG", "PANTS") in `mode`; returns the Mario state. */
 	async _marioUse(portName, mode, key) {
 		if (!MARIO_HUB_TYPES.includes(this.hubType)) throw new Error(`${this.name}: not a Mario / Luigi / Peach figure`);
 		const port = this.userPortMap[portName];
 		if (port == null || !this.portInfo[port]) throw new Error(`${this.name}: no ${portName} port`);
 		const s = this._marioState();
+		if (this._marioCombo?.[port]) return s;   // combined mode: both modes stream already
 		if (this.activeMode[port] === mode) return s;
 
 		// Barcode / colour are stale once the port left TAG mode; the tile already under Mario is not a new scan

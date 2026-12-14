@@ -3535,7 +3535,7 @@ window.addEventListener("load", () => {
         { "type": "field_dropdown", "name": "GESTURE", "options": [
           ["turn left", "LEFT"], ["turn right", "RIGHT"], ["kick (quick tilt)", "4"], ["flip", "8"],
           ["fall on the back", "32"], ["small jump", "1"], ["knock (1024)", "1024"], ["move (32768)", "32768"],
-          ["bit 1 (2)", "2"], ["bit 4 (16)", "16"], ["bit 12 (4096)", "4096"]
+          ["bit 1 (2)", "2"], ["shake (16)", "16"], ["bit 12 (4096)", "4096"]
         ] }
       ],
       "output": "Boolean",
@@ -3550,7 +3550,7 @@ window.addEventListener("load", () => {
       ],
       "output": "Number",
       "colour": 80,
-      "tooltip": "All gesture bits seen since the last read of this block (0 = none), then cleared: a gesture lasts only ~60 ms. To test several gestures in one loop, use 'Mario gesture ... seen?' (each gesture is kept apart). Bits: 1 = small jump, 4 = quick tilt (kick), 8 = flip, 32 = fall on the back, 256 = turn left, 8192 (8448) = turn right, 1024 = knock on the table, 32768 = many moves (jumps...). Switches the accelerometer to gesture mode: accel values are not updated until an accel block switches it back."
+      "tooltip": "All gesture bits seen since the last read of this block (0 = none), then cleared: a gesture lasts only ~60 ms. To test several gestures in one loop, use 'Mario gesture ... seen?' (each gesture is kept apart). Bits: 1 = small jump, 4 = quick tilt (kick), 8 = flip, 32 = fall on the back, 256 = turn left, 8192 (8448) = turn right, 1024 = knock on the table, 16 = shake, 32768 = many moves (jumps...). Switches the accelerometer to gesture mode: accel values are not updated until an accel block switches it back."
     },
     {
       "type": "lpf2_mario_barcode",
