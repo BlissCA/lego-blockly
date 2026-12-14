@@ -3454,6 +3454,8 @@ export class LegoLPF2 {
 				const bc = u16(0), col = u16(2);
 				const barcode = bc === 0xFFFF ? 0 : bc;
 				const color = col === 0xFFFF ? 0 : col;
+				// "colour was X?": set once each time the colour changes to X (not on the first frame after a mode switch)
+				if (color && color !== s.color && !s.tagResync) (s.colorNew ||= {})[color] = true;
 				if (barcode && barcode !== s.barcode) {
 					s.lastBarcode = barcode;
 					if (!s.tagResync) s.newBarcode = true;
@@ -3522,6 +3524,15 @@ export class LegoLPF2 {
 		const s = await this._marioUse("TAG", 0, "tag");
 		const v = s.newBarcode;
 		s.newBarcode = false;
+		return v;
+	}
+
+	/** true once each time the colour under Mario became `code` (since the last read of that colour), else false */
+	async marioColorWas(code) {
+		const s = await this._marioUse("TAG", 0, "tag");
+		const c = Number(code) || 0;
+		const v = !!s.colorNew?.[c];
+		if (s.colorNew) delete s.colorNew[c];
 		return v;
 	}
 

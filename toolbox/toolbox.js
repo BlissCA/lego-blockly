@@ -2500,6 +2500,13 @@ const toolbox = {
             { "kind": "block", "type": "lpf2_mario_last_barcode" },
             { "kind": "block", "type": "lpf2_mario_barcode" },
             { "kind": "block", "type": "lpf2_mario_color" },
+            {
+              "kind": "block",
+              "type": "lpf2_mario_color_check",
+              "inputs": {
+                "COLOR": { "shadow": { "type": "lpf2_mario_colors", "fields": { "MARIOCOLOR": "21" } } }
+              }
+            },
             { "kind": "block", "type": "lpf2_mario_colors", "fields": { "MARIOCOLOR": "21" } },
             {
               "kind": "block",

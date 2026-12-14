@@ -2614,6 +2614,16 @@ javascriptGenerator.forBlock["lpf2_mario_barcode_new"] = function (block) {
   return [`((await deviceManager.getDeviceByName("${dev}").marioNewBarcode()) === true)`, javascriptGenerator.ORDER_NONE];
 };
 
+javascriptGenerator.forBlock["lpf2_mario_color_check"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  const color = javascriptGenerator.valueToCode(block, "COLOR", javascriptGenerator.ORDER_NONE) || "0";
+  const d = `deviceManager.getDeviceByName("${dev}")`;
+  // === true: an optional figure that is absent returns a stand-in (truthy)
+  if (block.getFieldValue("WHEN") === "WAS")
+    return [`((await ${d}.marioColorWas(${color})) === true)`, javascriptGenerator.ORDER_NONE];
+  return [`((await ${d}.marioColor()) == (${color}) && !${d}.isAbsent)`, javascriptGenerator.ORDER_NONE];
+};
+
 javascriptGenerator.forBlock["lpf2_mario_accel"] = function (block) {
   const dev  = block.getFieldValue("DEVICE");
   const axis = javascriptGenerator.valueToCode(block, "AXIS", javascriptGenerator.ORDER_NONE) || "0";

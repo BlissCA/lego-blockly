@@ -3578,6 +3578,19 @@ window.addEventListener("load", () => {
       "tooltip": "Color code under Mario, 0 = none (or a barcode). Compare it with the Mario color block."
     },
     {
+      "type": "lpf2_mario_color_check",
+      "message0": "%1 Mario color %2 %3 ?",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getMarioDropdown },
+        { "type": "field_dropdown", "name": "WHEN", "options": [["was", "WAS"], ["is", "IS"]] },
+        { "type": "input_value", "name": "COLOR", "check": "Number" }
+      ],
+      "inputsInline": true,
+      "output": "Boolean",
+      "colour": 80,
+      "tooltip": "is: the color under Mario now is this one. was: true once each time Mario scanned this color (it went onto it from another color or none), then false until the next time; each color is kept apart."
+    },
+    {
       "type": "lpf2_mario_rgb",
       "message0": "%1 Mario RGB %2",
       "args0": [
