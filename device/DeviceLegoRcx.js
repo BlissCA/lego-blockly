@@ -228,6 +228,8 @@ export const RCX_MSG = {
   wakeEveryMs: 4000,       // serial tower: a wake byte while a message wait runs (its receiver stays on ~5 s)
   handsetRepeatMs: 300,    // a Msg key still set in a handset packet within this time = the same press
 };
+// STOP button: gap after each copy of the stop packet (2400 baud: ~41 ms ours + ~32 ms the reply + RCX time)
+export const RCX_STOP = { gapMs: 150 };
 
 export class LegoRcx {
   // Devices panel reconnection (deviceManager.reconnect): the transports this driver can be found again on
@@ -1520,11 +1522,23 @@ export class LegoRcx {
     return r !== null;
   }
 
-  // STOP button: motors A, B and C off in ONE packet (0x21 0x47), sent twice (the second with the toggle bit),
-  // no reply awaited: every RCX in sight stops its motors (a master STOP) and a silent brick cannot delay the
-  // STOP. The programs running inside the RCX are not stopped.
+  // STOP button: motors A, B and C off in ONE packet (0x21 0x47), no reply awaited: every RCX in sight stops
+  // its motors (a master STOP) and a silent brick cannot delay the STOP. The programs running inside the RCX
+  // are not stopped. The packet is sent twice with the SAME toggle bit (the RCX retransmit rule: it never
+  // executes the same opcode twice in a row, a repeat only gets the reply again), so the toggle bit stays in
+  // step whether the first copy arrived or not. A second copy WITH the toggle bit (first version) fell on the
+  // RCX reply to the first one and was lost: the RCX then dropped the next 0x21 command as a repeat.
   async stopAllMotorsNow() {
-    for (let i = 0; i < 2; i++) await this.rcxCmd(Uint8Array.from([0x21, 0x47]), 0, true, { noReply: true });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    await this.enqueue(async () => {
+      if (this._firmwareBusy) return;
+      if (this.usbDevice && this._towerMode && this._towerMode !== "ir") return;
+      const buff = this.mkSerBuffWr(Uint8Array.from([0x21, 0x47]));
+      for (let i = 0; i < 2; i++) {
+        await this.writeBytes(buff);
+        await sleep(RCX_STOP.gapMs);   // our packet + the RCX reply, before the next packet
+      }
+    });
     for (let p = 1; p <= 3; p++) if (this.portState[p]) this.portState[p].mode = "off";
   }
 
@@ -1598,6 +1612,12 @@ export class LegoRcx {
   readMessage() {
     this._msgNew = false;
     return this._msgValue || 0;
+  }
+
+  // Forget the latest message (value 0, flag cleared); a running wait goes on
+  clearMessage() {
+    this._msgValue = 0;
+    this._msgNew = false;
   }
 
   _waitForMessage(timeoutMs, startAfter = null) {

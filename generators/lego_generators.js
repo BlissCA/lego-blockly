@@ -818,6 +818,18 @@ javascriptGenerator.forBlock["rcx_msg_read"] = function (block) {
   ];
 };
 
+javascriptGenerator.forBlock["rcx_msg_clear"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  return `
+{
+  shouldStop();
+  const dev = deviceManager.getDeviceByName("${dev}");
+  if (!dev) throw new Error("Device lost");
+  await dev.clearMessage();
+}
+`;
+};
+
 javascriptGenerator.forBlock["rcx_prog"] = function (block) {
   const dev  = block.getFieldValue("DEVICE");
   const prog = javascriptGenerator.valueToCode(block, "PROG", javascriptGenerator.ORDER_NONE) || "0";

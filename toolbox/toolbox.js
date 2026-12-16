@@ -1284,7 +1284,8 @@ const toolbox = {
               }
             },
             { "kind": "block", "type": "rcx_msg_received" },
-            { "kind": "block", "type": "rcx_msg_read" }
+            { "kind": "block", "type": "rcx_msg_read" },
+            { "kind": "block", "type": "rcx_msg_clear" }
           ]
         },
         { "kind": "category", "name": "Firmware", "colour": 20, "contents": [

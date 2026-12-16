@@ -2096,6 +2096,18 @@ window.addEventListener("load", () => {
       "tooltip": "The latest message heard by the tower (0 = none since Run). Reading it clears 'message received?'."
     },
     {
+      "type": "rcx_msg_clear",
+      "message0": "%1 clear message",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getRcxDropdown }
+      ],
+      "inputsInline": true,
+      "previousStatement": null,
+      "nextStatement": null,
+      "colour": 20,
+      "tooltip": "Forget the latest message: 'received message' gives 0 and 'message received?' false until a new one comes. Run already does this."
+    },
+    {
       "type": "rcx_pwroff",
       "message0": "%1 power off",
       "args0": [
