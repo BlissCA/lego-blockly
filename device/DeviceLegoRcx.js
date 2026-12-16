@@ -1,6 +1,6 @@
 // device/DeviceLegoRcx.js
 // Upgraded LegoRcx driver with Mindstorms RCX Remote Handset IR Decoding support
-// Supports both Full Brick Mode ("Rcx1" / "CM1") and Tower-Only Remote Mode ("RcxTw1" / "CM_Tw1")
+// The device is the IR tower ("Rcx1"; CyberMaster "CM1"): nothing is sent at connect, an RCX is known when it answers
 
 /**
  * LEGO Mindstorms RCX Remote Handset key definitions and mappings.
@@ -220,6 +220,15 @@ export function encodeVllPacket(code) {
   return packet;
 }
 
+// _rcxCmdQueued's answer when every attempt went without reply (null = skipped or nothing to wait for)
+const RCX_NO_REPLY = Symbol("no RCX reply");
+
+// IR messages (exported for the tests)
+export const RCX_MSG = {
+  wakeEveryMs: 4000,       // serial tower: a wake byte while a message wait runs (its receiver stays on ~5 s)
+  handsetRepeatMs: 300,    // a Msg key still set in a handset packet within this time = the same press
+};
+
 export class LegoRcx {
   // Devices panel reconnection (deviceManager.reconnect): the transports this driver can be found again on
   static reconnect = { serial: {}, usb: {} }   // serial tower (RCXSER / CM) or USB tower (RCXUSB);
@@ -291,6 +300,18 @@ export class LegoRcx {
     this.readBuffer = new Uint8Array(0);
     this.pendingReply = null;
     this.onPacketLogged = null;
+
+    // IR messages (0xF7) heard from other RCX, plus the handset's Msg 1 / 2 / 3 keys: the latest value + a
+    // "new" flag, like the RCX's own message buffer. Emptied at connect and at every Run (onProgramStart).
+    this._msgValue = 0;
+    this._msgNew = false;
+    this._msgWaiters = new Set();   // functions (value) => true when the message was taken
+    this._msgIgnore = new Set();    // values a "send and wait" ignores (the byte it sent)
+    this._lastD2Word = 0;           // last handset bit mask (a Msg key counts once per press)
+    this._lastD2At = 0;
+    this._recentTx = [];            // [{ bytes, at }]: the serial tower echoes what it sends (_isOwnEcho)
+    this._lastTxAt = 0;             // last write to the tower (the serial tower's receiver is on ~5 s after it)
+    this._optFailLogged = false;    // optional device: "no RCX replies" logged once per Run
 
     // WebUSB state for LEGO USB IR Tower (0x0694:0x0001)
     this.isUsbTower = false;
@@ -398,13 +419,16 @@ export class LegoRcx {
     if (this._firmwareBusy) return;                // the firmware download owns the link
     if (this.isUsbTower || this.usbDevice) return; // never ping a USB tower
     if (!this.writer) return;
+    await this._sendWakeByte();
+  }
+
+  // One stray byte 0x00 (no 55 FF 00 header: no RCX takes it as a command, none answers): it only powers the
+  // serial tower's receiver (TSOP) for ~5 s. An Alive (0x10) was sent before: every RCX in sight answered it.
+  async _sendWakeByte() {
+    if (this._firmwareBusy || !this.writer) return;
     try {
-      const pingPacket = this.mkSerBuffWr(Uint8Array.from([0x10]));
-      if (this.writer) {
-        await this.writer.write(pingPacket);
-      } else if (this.usbDevice) {
-        await this.usbDevice.transferOut(this._usbOutEpNum || 1, pingPacket);
-      }
+      this._lastTxAt = performance.now();
+      await this.writer.write(Uint8Array.of(0x00));
     } catch {
       // Ignore keep-alive write transient errors
     }
@@ -645,87 +669,45 @@ export class LegoRcx {
     this.port.addEventListener?.("disconnect", this._onSerialDisc = () => this._lost("serial port removed"));
     this._startReaderLoop();
 
-    // Direct tower-only connection requested for RCX only
-    if (options && options.towerOnly && !this.isCM) {
-      this.hasBrick = false;
-      this.isTowerOnly = true;
-      this.devicePrefix = "RcxTw";
-
-      if (!this.name && this.manager && typeof this.manager._allocateName === "function") {
-        this.name = this.manager._allocateName(this.devicePrefix);
-      } else if (!this.name) {
-        this.name = `${this.devicePrefix}1`;
+    // CyberMaster: its handshake ("Do you byte, when I knock?") unlocks it, it must answer.
+    if (this.isCM) {
+      let ok = false;
+      try { ok = await this._handshakeCM(true); } catch (err) { console.warn("Handshake error:", err); }
+      if (!ok) {
+        this.devicePrefix = "CM";
+        this.log(`${this.devicePrefix} did not respond. Power it on.`);
+        window.logStatus?.(`${this.devicePrefix}: Please power on the device and Reconnect.`);
+        await this.disconnect();
+        return;
       }
-
-      this.log(`Tower-Only mode selected directly. Name assigned: ${this.name} (Keep-alive idle until read methods are used)`);
-      this.status = "Connected";
-      if (typeof window.logStatus === "function") {
-        window.logStatus(
-          `${this.name}: IR Tower connected (Tower-Only mode, standby).`
-        );
-      }
+      this.hasBrick = true;
+      this._nameTower("CM");
+      this.log(`CyberMaster online. Name assigned: ${this.name}`);
+      window.logStatus?.(`${this.name}: Connected with CM brick online.`);
       return;
     }
 
-    // 3. Handshake check: Test if an RCX or CyberMaster brick is powered on
-    let ok = false;
-    try {
-      if (this.isCM) {
-        ok = await this._handshakeCM(true);
-      } else {
-        ok = await this.alive(true);
-      }
-    } catch (err) {
-      console.warn("Handshake error:", err);
-      ok = false;
+    // RCX: nothing is sent at connect. The device is the tower; an RCX in front of it is only known when a
+    // command gets its reply (several RCX in sight would all answer an Alive, and a 9V serial tower would
+    // power its receiver for every probe). A command without reply stops the program unless the device is
+    // optional (rcxCmd).
+    this._nameTower("Rcx");
+    this.log(`Serial IR tower connected. Name assigned: ${this.name}`);
+    window.logStatus?.(`${this.name}: Serial IR tower connected.`);
+  }
+
+  // Same name prefix whatever is in front of the tower ("RcxTw" for a silent brick is gone: a project's
+  // blocks would point to another name depending on the brick being on at connect).
+  _nameTower(prefix) {
+    this.devicePrefix = prefix;
+    this.isTowerOnly = false;
+    this._resetMessages();
+    if (!this.name && this.manager && typeof this.manager._allocateName === "function") {
+      this.name = this.manager._allocateName(this.devicePrefix);
+    } else if (!this.name) {
+      this.name = `${this.devicePrefix}1`;
     }
-
-    if (ok) {
-      // 🌟 FULL BRICK MODE: The RCX / CM brick responded!
-      this.hasBrick = true;
-      this.isTowerOnly = false;
-      this.devicePrefix = this.isCM ? "CM" : "Rcx";
-
-      if (!this.name && this.manager && typeof this.manager._allocateName === "function") {
-        this.name = this.manager._allocateName(this.devicePrefix);
-      } else if (!this.name) {
-        this.name = `${this.devicePrefix}99`;
-      }
-
-      this.log(`Full brick online. Name assigned: ${this.name}`);
-      this.status = "Connected";
-      this._startBrickMonitor();
-      if (typeof window.logStatus === "function") {
-        window.logStatus(`${this.name}: Connected with ${this.devicePrefix} brick online.`);
-      }
-    } else {
-      // 🌟 TOWER-ONLY / REMOTE HANDSET MODE: No brick responded, but IR Serial Tower is open!
-      // DO NOT disconnect! Use prefix "RcxTw"
-      // BUT IS isCM? Disconnect!.
-      if (this.isCM) {
-          this.devicePrefix = "CM";
-          this.log(`${this.devicePrefix} did not respond. Power it on.`);
-          window.logStatus(`${this.devicePrefix}: Please power on the device and Reconnect.`);
-          this.disconnect();
-      }      
-      this.hasBrick = false;
-      this.isTowerOnly = true;
-      this.devicePrefix = "RcxTw";
-
-      if (!this.name && this.manager && typeof this.manager._allocateName === "function") {
-        this.name = this.manager._allocateName(this.devicePrefix);
-      } else if (!this.name) {
-        this.name = `${this.devicePrefix}99`;
-      }
-
-      this.log(`Brick offline. IR Tower connected in Remote-Only mode. Name assigned: ${this.name} (Standby, Green LED off until read methods are used)`);
-      this.status = "Connected";
-      if (typeof window.logStatus === "function") {
-        window.logStatus(
-          `${this.name}: IR Tower connected (Standby, brick powered off).`
-        );
-      }
-    }
+    this.status = "Connected";
   }
 
   // ---------------- LEGO USB IR Tower (WebUSB) ----------------
@@ -777,72 +759,15 @@ export class LegoRcx {
 
       this._startUsbReaderLoop();
 
-      // Direct tower-only connection requested (Remote Handset only, no handshake)
-      if (options && options.towerOnly) {
-        this._applyUsbTowerOnly("Tower-Only mode selected directly.");
-        return this.usbDevice;
-      }
-
-      // Handshake check (same logic as connect()): is an RCX brick powered on?
-      // Temporarily leave isTowerOnly=false so rcxCmd() is not short-circuited.
+      // Nothing is sent at connect (see connect()): the device is the tower, same name whatever is in front of it
       this.hasBrick = false;
-      this.isTowerOnly = false;
-      this.devicePrefix = "Rcx";
-
-      let ok = false;
-      try {
-        // Tiny settle delay so the reader loop is polling before we transmit
-        await new Promise((r) => setTimeout(r, 100));
-        ok = await this.alive(true);
-      } catch (hsErr) {
-        console.warn("USB Tower handshake error:", hsErr);
-        ok = false;
-      }
-
-      if (ok) {
-        // FULL BRICK MODE: the RCX answered through the USB tower
-        this.hasBrick = true;
-        this.isTowerOnly = false;
-        this.devicePrefix = "Rcx";
-
-        if (!this.name && this.manager && typeof this.manager._allocateName === "function") {
-          this.name = this.manager._allocateName(this.devicePrefix);
-        } else if (!this.name) {
-          this.name = `${this.devicePrefix}99`;
-        }
-
-        this.status = "Connected";
-        this._startBrickMonitor();
-        this.log(`USB Tower connected, full brick online. Name assigned: ${this.name} (IN ep: ${this._usbInEpNum}, OUT ep: ${this._usbOutEpNum})`);
-        if (typeof window !== "undefined" && typeof window.logStatus === "function") {
-          window.logStatus(`${this.name}: Connected via USB IR Tower with Rcx brick online.`);
-        }
-      } else {
-        // TOWER-ONLY / REMOTE HANDSET MODE: no brick answered, tower stays open
-        this._applyUsbTowerOnly("Brick offline. USB IR Tower connected in Remote-Only mode.");
-      }
+      this._nameTower("Rcx");
+      this.log(`USB IR tower connected. Name assigned: ${this.name} (IN ep: ${this._usbInEpNum}, OUT ep: ${this._usbOutEpNum})`);
+      window.logStatus?.(`${this.name}: USB IR tower connected.`);
       return this.usbDevice;
     } catch (err) {
       this.log("USB Tower connection error: " + err);
       throw err;
-    }
-  }
-
-  _applyUsbTowerOnly(reason) {
-    this.hasBrick = false;
-    this.isTowerOnly = true;
-    this.devicePrefix = "RcxTw";
-
-    if (!this.name && this.manager && typeof this.manager._allocateName === "function") {
-      this.name = this.manager._allocateName(this.devicePrefix);
-    } else if (!this.name) {
-      this.name = `${this.devicePrefix}99`;
-    }
-
-    this.status = "Connected";
-    this.log(`${reason} Name assigned: ${this.name} (IN ep: ${this._usbInEpNum}, OUT ep: ${this._usbOutEpNum})`);
-    if (typeof window !== "undefined" && typeof window.logStatus === "function") {
-      window.logStatus(`${this.name}: LEGO USB IR Tower connected (Tower-Only mode, brick powered off).`);
     }
   }
 
@@ -877,76 +802,18 @@ export class LegoRcx {
     }
   }
 
-  /**
-   * Re-checks if the RCX brick has been powered on without having to reconnect the serial port.
-   * If brick answers, automatically upgrades from "RcxTw1" to "Rcx1" (or "CM_Tw1" to "CM1").
-   */
+  // Is an RCX (or the CyberMaster) answering? Quiet: never stops the program. The name no longer changes.
   async checkBrickOnline() {
-    // During a firmware download the brick must not be probed (and must not be "downgraded")
     if (this._firmwareBusy) return this.hasBrick;
     if (this.usbDevice && this._towerMode && this._towerMode !== "ir") return this.hasBrick; // tower not in IR mode
-
     const serialReady = !!(this.port && this.port.readable);
     const usbReady = !!(this.usbDevice && this.usbDevice.opened);
     if (!serialReady && !usbReady) return false;
-
-    let ok = false;
     try {
-      if (this.isCM) {
-        ok = await this._handshakeCM(true);
-      } else {
-        ok = await this.alive(true);
-      }
+      return this.isCM ? await this._handshakeCM(true) : await this.alive(true);
     } catch {
-      ok = false;
+      return false;
     }
-
-    if (ok && this.isTowerOnly) {
-      // Brick was just powered on! Upgrade device prefix and name
-      this.hasBrick = true;
-      this.isTowerOnly = false;
-
-      const oldName = this.name;
-      if (this.name && this.manager && typeof this.manager._removeDevice === "function") {
-        this.manager._removeDevice(this);
-      }
-
-      this.devicePrefix = this.isCM ? "CM" : "Rcx";
-      if (this.manager && typeof this.manager._allocateName === "function") {
-        this.name = this.manager._allocateName(this.devicePrefix);
-      } else {
-        this.name = `${this.devicePrefix}1`;
-      }
-
-      this.log(`Upgraded from ${oldName} to full brick online. New name: ${this.name}`);
-      this._startBrickMonitor();
-      if (typeof window.logStatus === "function") {
-        window.logStatus(`${this.name}: RCX brick detected and online!`);
-      }
-    } else if (!ok && this.hasBrick) {
-      // Brick was powered off
-      this.hasBrick = false;
-      this.isTowerOnly = true;
-
-      const oldName = this.name;
-      if (this.name && this.manager && typeof this.manager._removeDevice === "function") {
-        this.manager._removeDevice(this);
-      }
-
-      this.devicePrefix = this.isCM ? "CM_Tw" : "RcxTw";
-      if (this.manager && typeof this.manager._allocateName === "function") {
-        this.name = this.manager._allocateName(this.devicePrefix);
-      } else {
-        this.name = `${this.devicePrefix}1`;
-      }
-
-      this.log(`Brick offline. Downgraded from ${oldName} to tower-only name: ${this.name}`);
-      if (typeof window.logStatus === "function") {
-        window.logStatus(`${this.name}: RCX brick powered off. Switched to Tower-Only mode.`);
-      }
-    }
-
-    return ok;
   }
 
   async _startReaderLoop() {
@@ -1034,9 +901,16 @@ export class LegoRcx {
           this.pendingReply = null;
           if (pending.timeoutTimer) clearTimeout(pending.timeoutTimer);
 
+          const before = this.readBuffer.slice(0, foundIdx);   // echo, or a message / handset packet heard first
           this.readBuffer = this.readBuffer.slice(foundIdx + needed);
           pending.resolve(replyResult);
-          return;
+          if (this._firmwareBusy) return;
+          if (before.length >= 5) {
+            const rest = this.readBuffer;
+            this.readBuffer = before;
+            this._scanForRemotePackets();
+            this.readBuffer = rest;
+          }
         }
       }
     }
@@ -1049,8 +923,14 @@ export class LegoRcx {
     }
   }
 
+  // Every complete packet in the buffer (a chunk can hold several: an echo and a message)
   _scanForRemotePackets() {
-    if (this.readBuffer.length < 5) return;
+    for (let n = 0; n < 16 && this._scanOneRemotePacket(); n++);
+  }
+
+  // true = a packet (or garbage before it) was consumed and the buffer may hold another one
+  _scanOneRemotePacket() {
+    if (this.readBuffer.length < 5) return false;
 
     const headerRcx = Uint8Array.from([0x55, 0xFF, 0x00]);
     const headerCm  = Uint8Array.from([0xFE, 0x00, 0x00, 0xFF]);
@@ -1065,7 +945,7 @@ export class LegoRcx {
 
     if (idx === -1) {
       this._checkRawComplementRemote();
-      return;
+      return false;
     }
 
     const packetStart = idx + hdrLen;
@@ -1075,15 +955,28 @@ export class LegoRcx {
       const { payload, totalBytesConsumed } = decoded;
       const fullPacket = this.readBuffer.slice(idx, packetStart + totalBytesConsumed);
 
+      this.readBuffer = this.readBuffer.slice(packetStart + totalBytesConsumed);
+      if (this._isOwnEcho(fullPacket)) return true;   // serial tower: what we just sent
+
+      const op = payload[0] & ~0x08;
+      if (op === 0xF7 && payload.length >= 2) {
+        // A message from another RCX (or PC): the message buffer, not a handset key
+        this._onRxMessage(payload[1], "IR message");
+        if (this.onPacketLogged) this.onPacketLogged("remote", fullPacket, `Message ${payload[1]}`);
+        return true;
+      }
+
       const keys = this._mapPayloadToRemoteKeys(payload);
       if (keys.length > 0) {
         this._dispatchRemoteEvent(keys, fullPacket, "ir_tower");
       }
-
-      this.readBuffer = this.readBuffer.slice(packetStart + totalBytesConsumed);
+      if (op === 0xD2 && payload.length >= 3) this._handsetMessage((payload[2] << 8) | payload[1]);
+      return true;
     } else if (this.readBuffer.length > idx + 20) {
       this.readBuffer = this.readBuffer.slice(idx + 1);
+      return true;
     }
+    return false;
   }
 
   _decodeRcxPacketBody(bytes) {
@@ -1172,13 +1065,8 @@ export class LegoRcx {
       if (keys.length) return keys;
     }
 
-    // 2. Direct Opcode 0xF7: Send Message 1, 2, or 3
-    if (op === 0xF7 && payload.length >= 2) {
-      const msgVal = payload[1];
-      if (msgVal === 2) return [REMOTE_KEYS.MSG2];
-      if (msgVal === 3) return [REMOTE_KEYS.MSG3];
-      return [REMOTE_KEYS.MSG1];
-    }
+    // 2. Opcode 0xF7 (a message from another RCX) is not a handset key: it goes to the message buffer
+    //    (_scanOneRemotePacket). The handset's Msg 1 / 2 / 3 keys come as 0xD2 bits.
 
     // 3. Direct Opcode 0x91: Select Program
     if (op === 0x91 && payload.length >= 2) {
@@ -1300,7 +1188,7 @@ export class LegoRcx {
     const cmd = Uint8Array.from([this.handshakeOpcode, ...encoder.encode(phrase)]);
     const replyLen = expected.length;
 
-    const replyBytes = await this.rcxCmd(cmd, replyLen);
+    const replyBytes = await this.rcxCmd(cmd, replyLen, true);   // quiet: false, never a program stop
     if (!replyBytes) return false;
 
     const replyText = decoder.decode(replyBytes);
@@ -1313,7 +1201,9 @@ export class LegoRcx {
       this.onPacketLogged("tx", bytes);
     }
     try {
+      this._lastTxAt = performance.now();
       if (this.writer) {
+        if (bytes.length > 1) this._recentTx = [...this._recentTx.slice(-7), { bytes: Uint8Array.from(bytes), at: this._lastTxAt }];   // its echo is not a received packet
         await this.writer.write(bytes);
       } else if (this.usbDevice) {
         await this.usbDevice.transferOut(this._usbOutEpNum || 1, bytes);
@@ -1325,37 +1215,14 @@ export class LegoRcx {
   }
 
   // The tower is gone (unplugged): the Device Manager shows "connection lost" and stops a running program.
-  // A switched-off RCX brick is not a loss: the tower stays connected (Tower-Only mode).
+  // A switched-off RCX brick is not a loss: the tower stays connected. There is no periodic probe of the
+  // brick (it was removed on 2026-12-15: a 9V serial tower powered its receiver for every probe, and several
+  // RCX in sight all answered it); a command without reply stops the program instead (rcxCmd).
   _lost(why) {
     if (this._isLost || !this.name) return;
     this._isLost = true;
     this.log(`Connection lost (${why}).`);
     this.manager?.handleDeviceLost?.(this);
-  }
-
-  // Brick switched off (or out of IR range): nothing heard from it for 5 s -> Alive (0x10; CyberMaster: its
-  // handshake), 3 tries of 1 s each; 2 failed probes in a row = connection lost (~11 s). Tower-Only mode is not
-  // probed (no brick), nor a firmware download or a USB tower out of IR mode. The probes also keep the RCX from
-  // switching itself off while it is connected (any IR command resets its sleep timer).
-  _startBrickMonitor() {
-    this._lastReplyAt = performance.now();
-    this._probeFails = 0;
-    clearInterval(this._brickMonitor);
-    this._brickMonitor = setInterval(async () => {
-      if (this._probing || this._isLost || !this.name || !this.queueActive) return;
-      if (!this.hasBrick || this.isTowerOnly || this._firmwareBusy) return;
-      if (this.usbDevice && this._towerMode && this._towerMode !== "ir") return;
-      if (performance.now() - this._lastReplyAt < 5000) return;
-      this._probing = true;
-      try {
-        const ok = this.isCM ? await this._handshakeCM(true) : await this.alive(true);
-        if (ok) this._probeFails = 0;
-        else if (++this._probeFails >= 2 && this.hasBrick && !this._firmwareBusy) this._lost("the brick does not answer: switched off or out of IR range?");
-      } catch {
-      } finally {
-        this._probing = false;
-      }
-    }, 1000);
   }
 
   // Called by handleDeviceLost: closes everything, the Device Manager removes the device itself
@@ -1441,7 +1308,31 @@ export class LegoRcx {
   //   retryDelayMs    pause between attempts
   //   flush:true      empty the read buffer before every attempt
   //   shouldAbort()   return true to stop retrying
+  //   noReply:true    send once, do not wait for a reply (STOP's motors off; 0xF7 messages never get one)
+  // forceCheck = quiet: a command without reply returns null (Alive, handshakes, firmware probes). Otherwise,
+  // after the last attempt, the program stops with "no RCX replies", unless the device is optional
+  // ("device X is optional" block: logged once per Run, the command returns null and getters give 0).
   async rcxCmd(cmd, vblen = 0, forceCheck = false, opts = null) {
+    const r = await this._rcxCmdQueued(cmd, vblen, opts);
+    if (r !== RCX_NO_REPLY) return r;
+    if (!forceCheck && !(opts && (opts.firmware || opts.quiet))) this._noReplyFailure(cmd[0]);
+    return null;
+  }
+
+  _noReplyFailure(op) {
+    if (typeof window !== "undefined" && window.stopRequested) return;   // STOP during the retries: quiet
+    const what = this.isCM ? "CyberMaster" : "RCX";
+    if (this.manager?.isOptional?.(this.name)) {
+      if (!this._optFailLogged) {
+        this._optFailLogged = true;
+        window.logStatus?.(`${this.name}: no ${what} replies (optional device, the program goes on).`);
+      }
+      return;
+    }
+    throw new Error(`${this.name}: no ${what} replies to command 0x${op.toString(16)} (switched off or out of IR range?)`);
+  }
+
+  async _rcxCmdQueued(cmd, vblen, opts) {
     const isFwCmd = !!(opts && opts.firmware);
 
     // While a firmware download owns the IR link no other command may be sent:
@@ -1462,19 +1353,13 @@ export class LegoRcx {
       return null;
     }
 
-    if (this.isTowerOnly && !forceCheck && !this.NoReply && !this.opCodeEx.has(cmd[0])) {
-      console.warn(
-        `[${this.devicePrefix} ${this.name || ""}] Skipped command 0x${cmd[0].toString(16)}: RCX brick is offline (Tower-Only mode).`
-      );
-      return null;
-    }
-
     const replyTimeoutMs = (opts && opts.timeoutMs) || 1000;
     const maxAttempts = (opts && opts.attempts) || 3;
     const retryDelayMs = (opts && opts.retryDelayMs) || (this.isCM ? 500 : 30);
 
     return this.enqueue(async () => {
       const buff = this.mkSerBuffWr(cmd);
+      const noReply = this.NoReply || !!(opts && opts.noReply);   // NoReply: set by mkSerBuffWr for 0xF7
 
       const replyCode = buff[this.headerBytes.length + 1];
       const replyComp = buff[this.headerBytes.length];
@@ -1491,7 +1376,7 @@ export class LegoRcx {
 
         let replyPromise;
 
-        if (this.NoReply) {
+        if (noReply) {
           replyPromise = Promise.resolve(Uint8Array.from([0x00]));
         } else {
           replyPromise = new Promise((resolve, reject) => {
@@ -1515,14 +1400,14 @@ export class LegoRcx {
 
         await this.writeBytes(buff);
 
-        if (this.NoReply) {
+        if (noReply) {
           return Uint8Array.from([0x00]);
         }
 
         const result = await replyPromise;
 
         if (result !== null) {
-          this._lastReplyAt = performance.now();   // the brick is there (see _startBrickMonitor)
+          this.hasBrick = true;   // an RCX (or the CyberMaster) has answered
           await new Promise((r) => setTimeout(r, 20));
           return result;
         }
@@ -1537,7 +1422,7 @@ export class LegoRcx {
       console.warn(
         `[${this.devicePrefix} ${this.name || ""}] Command failed after ${maxAttempts} attempts: 0x${cmd[0].toString(16)}`
       );
-      return null;
+      return RCX_NO_REPLY;
     });
   }
 
@@ -1559,9 +1444,8 @@ export class LegoRcx {
   async disconnect() {
     this._fwCancel = true; // abort a running firmware download, if any
     this.stopRemoteKeepAlive();
-    clearInterval(this._brickMonitor);
-    this._brickMonitor = null;
     this.queueActive = false;
+    this._resetMessages();
     this.isReading = false;
 
     if (this.pendingReply) {
@@ -1630,65 +1514,166 @@ export class LegoRcx {
     return mustSend;
   }
 
-  async alive(forceCheck = false) {
-    const r = await this.rcxCmd(Uint8Array.from([0x10]), 0, forceCheck);
+  // "RCX alive?" block too: quiet, a silent RCX gives false (never a program stop)
+  async alive() {
+    const r = await this.rcxCmd(Uint8Array.from([0x10]), 0, true);
     return r !== null;
   }
 
+  // STOP button: motors A, B and C off in ONE packet (0x21 0x47), sent twice (the second with the toggle bit),
+  // no reply awaited: every RCX in sight stops its motors (a master STOP) and a silent brick cannot delay the
+  // STOP. The programs running inside the RCX are not stopped.
+  async stopAllMotorsNow() {
+    for (let i = 0; i < 2; i++) await this.rcxCmd(Uint8Array.from([0x21, 0x47]), 0, true, { noReply: true });
+    for (let p = 1; p <= 3; p++) if (this.portState[p]) this.portState[p].mode = "off";
+  }
+
+  // Run: an optional device's "no replies" is logged again, messages heard before Run are forgotten
+  onProgramStart() {
+    this._optFailLogged = false;
+    this._msgValue = 0;
+    this._msgNew = false;
+  }
+
   async pwroff() {
-    if (this.isTowerOnly) {
-      console.warn(`[${this.name}] Cannot power off: RCX brick is offline.`);
-      return;
-    }
     await this.rcxCmd(Uint8Array.from([0x60]));
   }
 
   async snd(soundType) {
-    if (this.isTowerOnly) {
-      console.warn(`[${this.name}] Cannot play brick sound: RCX brick is offline.`);
-      return;
-    }
     await this.rcxCmd(Uint8Array.from([0x51, soundType & 0xFF]));
   }
 
   async prg(progNo = 1) {
-    if (this.isTowerOnly) {
-      console.warn(`[${this.name}] Cannot select program: RCX brick is offline.`);
-      return;
-    }
     let p = progNo < 1 || progNo > 5 ? 0 : progNo - 1;
     await this.rcxCmd(Uint8Array.from([0x91, p]));
   }
 
   async start(taskNo = 0) {
-    if (this.isTowerOnly) {
-      console.warn(`[${this.name}] Cannot start task: RCX brick is offline.`);
-      return;
-    }
     let t = taskNo < 0 || taskNo > 9 ? 0 : taskNo;
     await this.rcxCmd(Uint8Array.from([0x71, t]));
   }
 
   async stop(taskNo = -1) {
-    if (this.isTowerOnly) {
-      console.warn(`[${this.name}] Cannot stop task: RCX brick is offline.`);
-      return;
-    }
     if (taskNo < 0 || taskNo > 9) await this.rcxCmd(Uint8Array.from([0x50]));
     else await this.rcxCmd(Uint8Array.from([0x81, taskNo]));
   }
 
+  // ---------------- IR messages (0xF7) ----------------
+  // A broadcast without reply: every RCX in sight puts the byte in its message buffer. With several RCX, Lego
+  // Blockly can be the master: each RCX program checks the buffer for its ID, the one addressed answers with its
+  // own 0xF7, which every RCX and the tower hear. The tower's received messages (and the handset's Msg 1 / 2 / 3
+  // keys) are kept here: latest value + "new" flag, emptied at Run. The serial tower hears only for ~5 s after
+  // its last transmission (9V battery: its receiver is switched off then); the USB tower always hears.
   async msg(msgByte) {
     await this.rcxCmd(Uint8Array.from([0xF7, msgByte & 0xFF]));
   }
 
-  async getval(source, arg = 0) {
-    if (this.isTowerOnly) {
-      console.warn(`[${this.name}] Cannot read value: RCX brick is offline.`);
-      return null;
+  // Send, then wait for the first message heard after it that is not the byte sent: the reply, or 0 on timeout
+  // (ms, 0 = no limit) or STOP.
+  async sendMessageWait(msgByte, timeoutMs = 2000) {
+    const sent = msgByte & 0xFF;
+    this._msgNew = false;
+    this._msgIgnore.add(sent);
+    try {
+      const sending = this.msg(sent);
+      const reply = this._waitForMessage(timeoutMs, sending);   // listening before the send, timed after it
+      await sending;
+      return await reply;
+    } finally {
+      this._msgIgnore.delete(sent);
     }
+  }
+
+  // A new message already there = at once; otherwise the next one, 0 on timeout (ms, 0 = no limit) or STOP
+  async waitMessage(timeoutMs = 0) {
+    if (this._msgNew) return this.readMessage();
+    return this._waitForMessage(timeoutMs);
+  }
+
+  messageReceived() {
+    return this._msgNew === true;
+  }
+
+  // The latest message (0 = none yet); clears the "new" flag
+  readMessage() {
+    this._msgNew = false;
+    return this._msgValue || 0;
+  }
+
+  _waitForMessage(timeoutMs, startAfter = null) {
+    const ms = Math.max(0, Number(timeoutMs) || 0);
+    return new Promise((resolve) => {
+      let t0 = startAfter ? null : performance.now();
+      if (startAfter) Promise.resolve(startAfter).finally(() => { t0 = performance.now(); });
+      let poll = null;
+      const finish = (v) => {
+        clearInterval(poll);
+        this._msgWaiters.delete(waiter);
+        resolve(v);
+      };
+      const waiter = (v, abort) => {
+        if (!abort) this._msgNew = false;   // taken by this wait
+        finish(abort ? 0 : v);
+        return true;
+      };
+      this._msgWaiters.add(waiter);
+      poll = setInterval(() => {
+        if ((typeof window !== "undefined" && window.stopRequested) || !this.queueActive) return finish(0);
+        const now = performance.now();
+        if (t0 !== null && ms > 0 && now - t0 >= ms) return finish(0);
+        // Serial tower: keep its receiver on while waiting (a stray byte no RCX answers)
+        if (this.writer && !this.usbDevice && !this._firmwareBusy && now - this._lastTxAt > RCX_MSG.wakeEveryMs) {
+          this._lastTxAt = now;
+          this.enqueue(() => this._sendWakeByte());
+        }
+      }, 50);
+    });
+  }
+
+  _onRxMessage(value, from) {
+    const v = value & 0xFF;
+    if (v === 0) return;                  // 0 = "no message" for an RCX (and a wait's timeout value)
+    if (this._msgIgnore.has(v)) return;   // a "send and wait" ignores the byte it sent
+    this._msgValue = v;
+    this._msgNew = true;
+    console.log(`[${this.devicePrefix} ${this.name || ""}] Message ${v} received (${from})`);
+    for (const w of [...this._msgWaiters]) if (w(v)) break;
+  }
+
+  // Handset 0xD2 bit mask: Msg 1 / 2 / 3 also land in the message buffer (as on an RCX), once per press
+  _handsetMessage(word) {
+    const now = performance.now();
+    const held = now - this._lastD2At < RCX_MSG.handsetRepeatMs ? this._lastD2Word : 0;
+    const fresh = word & ~held;
+    this._lastD2Word = word;
+    this._lastD2At = now;
+    if (fresh & 0x0100) this._onRxMessage(1, "handset");
+    else if (fresh & 0x0200) this._onRxMessage(2, "handset");
+    else if (fresh & 0x0400) this._onRxMessage(3, "handset");
+  }
+
+  _resetMessages() {
+    this._msgValue = 0;
+    this._msgNew = false;
+    this._lastD2Word = 0;
+    for (const w of [...this._msgWaiters]) w(0, true);   // a running wait returns 0
+  }
+
+  // The serial tower echoes every byte it sends: a decoded packet equal to one sent < 1.5 s ago is our own
+  _isOwnEcho(packet) {
+    const now = performance.now();
+    this._recentTx = this._recentTx.filter((t) => now - t.at < 1500);
+    const i = this._recentTx.findIndex((t) => t.bytes.length === packet.length && t.bytes.every((b, k) => b === packet[k]));
+    if (i < 0) return false;
+    this._recentTx.splice(i, 1);
+    return true;
+  }
+
+  // Source 15 (MSG) reads the message buffer of the RCX: with several RCX in sight they would all answer
+  // (colliding replies). For messages between several RCX, use the message blocks (readMessage...).
+  async getval(source, arg = 0) {
     const vb = await this.rcxCmd(Uint8Array.from([0x12, source, arg]), 2);
-    if (!vb) return null;
+    if (!vb) return 0;   // no reply from an optional device (otherwise rcxCmd has stopped the program)
     let v = (vb[1] << 8) + vb[0];
     if (v >= 32768) v -= 65536;
     return v;
@@ -1819,10 +1804,6 @@ export class LegoRcx {
   // Opcode 0x15 "get versions": ROM version + firmware version (fwVersion null = no firmware loaded).
   async getVersions() {
     if (this.isCM) return null;
-    if (this.isTowerOnly) {
-      console.warn(`[${this.name}] Cannot read versions: RCX brick is offline.`);
-      return null;
-    }
     const vb = await this.rcxCmd(Uint8Array.from([0x15, ...RCX_FW.KEY]), 8);
     return this._parseVersions(vb);
   }
@@ -1958,7 +1939,7 @@ export class LegoRcx {
     }
 
     if (ok) {
-      // The brick answers now: upgrade "RcxTwn" -> "Rcxn" if we were in Tower-Only mode
+      // The brick has rebooted with its new firmware: one quiet Alive (re-syncs the toggle bit)
       try { await this.checkBrickOnline(); } catch {}
     }
     return finish(ok, error);
@@ -2873,63 +2854,35 @@ class RcxMotor {
   }
 
   async on() {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored motor.on(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     if (!this.rcx.shouldSendMulti(this.motors, "on")) return;
     return this.rcx.rcxCmd(Uint8Array.from([0x21, 0x80 | this.motors]));
   }
 
   async off() {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored motor.off(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     if (!this.rcx.shouldSendMulti(this.motors, "off")) return;
     return this.rcx.rcxCmd(Uint8Array.from([0x21, 0x40 | this.motors]));
   }
 
   async float() {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored motor.float(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     if (!this.rcx.shouldSendMulti(this.motors, "float")) return;
     return this.rcx.rcxCmd(Uint8Array.from([0x21, 0x00 | this.motors]));
   }
 
   async flip() {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored motor.flip(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     return this.rcx.rcxCmd(Uint8Array.from([0xE1, 0x40 | this.motors]));
   }
 
   async f() {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored motor.f(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     if (!this.rcx.shouldSendMulti(this.motors, "f")) return;
     return this.rcx.rcxCmd(Uint8Array.from([0xE1, 0x80 | this.motors]));
   }
 
   async r() {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored motor.r(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     if (!this.rcx.shouldSendMulti(this.motors, "r")) return;
     return this.rcx.rcxCmd(Uint8Array.from([0xE1, 0x00 | this.motors]));
   }
 
   async pow(power) {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored motor.pow(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     const p = power & 0x07;
     if (!this.rcx.shouldSendMulti(this.motors, "pow", p)) return;
     return this.rcx.rcxCmd(Uint8Array.from([0x13, this.motors, 0x02, p]));
@@ -2943,26 +2896,14 @@ class RcxSensor {
   }
 
   async type(typeNo) {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored sensor.type(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     return this.rcx.rcxCmd(Uint8Array.from([0x32, this.input, typeNo & 0xFF]));
   }
 
   async mode(modeCode) {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored sensor.mode(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     return this.rcx.rcxCmd(Uint8Array.from([0x42, this.input, modeCode & 0xFF]));
   }
 
   async clear() {
-    if (this.rcx.isTowerOnly) {
-      console.warn(`[${this.rcx.name}] Ignored sensor.clear(): RCX brick is offline (Tower-Only mode).`);
-      return;
-    }
     return this.rcx.rcxCmd(Uint8Array.from([0xD1, this.input]));
   }
 }

@@ -1366,10 +1366,9 @@ document.getElementById("stopBtn").onclick = async () => {
         }
         dev.cancelVLL(); // Cancel any ongoing VLL command
       } else if (dev.mot) {
-        // RCX: stop all motors A, B, C
-        await dev.mot(0x01).off();
-        await dev.mot(0x02).off();
-        await dev.mot(0x04).off();
+        // RCX: motors A, B, C off in one packet without waiting for replies (every RCX in sight stops its
+        // motors; the programs inside the RCX keep running)
+        await dev.stopAllMotorsNow();
       } else if (dev.stopMotor) {
         // WeDo 1.0: stop all motors
         await dev.stopMotor();

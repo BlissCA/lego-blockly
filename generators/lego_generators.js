@@ -782,6 +782,42 @@ javascriptGenerator.forBlock["rcx_msg"] = function (block) {
 `;
 };
 
+// RCX messages (0xF7): reporters; an optional device that is absent gives 0 / false
+javascriptGenerator.forBlock["rcx_msg_send_wait"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  const msg = javascriptGenerator.valueToCode(block, "MSG", javascriptGenerator.ORDER_NONE) || "0";
+  const timeout = javascriptGenerator.valueToCode(block, "TIMEOUT", javascriptGenerator.ORDER_NONE) || "2000";
+  return [
+    `(await deviceManager.getDeviceByName("${dev}").sendMessageWait(${msg}, ${timeout}))`,
+    javascriptGenerator.ORDER_ATOMIC
+  ];
+};
+
+javascriptGenerator.forBlock["rcx_msg_wait"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  const timeout = javascriptGenerator.valueToCode(block, "TIMEOUT", javascriptGenerator.ORDER_NONE) || "0";
+  return [
+    `(await deviceManager.getDeviceByName("${dev}").waitMessage(${timeout}))`,
+    javascriptGenerator.ORDER_ATOMIC
+  ];
+};
+
+javascriptGenerator.forBlock["rcx_msg_received"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  return [
+    `((await deviceManager.getDeviceByName("${dev}").messageReceived()) === true)`,
+    javascriptGenerator.ORDER_ATOMIC
+  ];
+};
+
+javascriptGenerator.forBlock["rcx_msg_read"] = function (block) {
+  const dev = block.getFieldValue("DEVICE");
+  return [
+    `(await deviceManager.getDeviceByName("${dev}").readMessage())`,
+    javascriptGenerator.ORDER_ATOMIC
+  ];
+};
+
 javascriptGenerator.forBlock["rcx_prog"] = function (block) {
   const dev  = block.getFieldValue("DEVICE");
   const prog = javascriptGenerator.valueToCode(block, "PROG", javascriptGenerator.ORDER_NONE) || "0";

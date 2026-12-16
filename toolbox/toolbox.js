@@ -1199,21 +1199,6 @@ const toolbox = {
             },
             {
               "kind": "block",
-              "type": "rcx_msg",
-              "inputs": {
-                "MSG": {
-                  "shadow": {
-                    "type": "math_number",
-                    "fields": {"NUM": 0,},
-                    "min": 0,
-                    "max": 255,
-                    "precision": 1
-                  }
-                }
-              }              
-            },
-            {
-              "kind": "block",
               "type": "rcx_prog",
               "inputs": {
                 "PROG": {
@@ -1273,6 +1258,33 @@ const toolbox = {
               "kind": "block",
               "type": "rcx_ishandsetkeypressed"
             }                                
+          ]
+        },
+        { "kind": "category", "name": "Messages", "colour": 20, "contents": [
+            {
+              "kind": "block",
+              "type": "rcx_msg",
+              "inputs": {
+                "MSG": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } }
+              }
+            },
+            {
+              "kind": "block",
+              "type": "rcx_msg_send_wait",
+              "inputs": {
+                "MSG": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } },
+                "TIMEOUT": { "shadow": { "type": "math_number", "fields": { "NUM": 2000 } } }
+              }
+            },
+            {
+              "kind": "block",
+              "type": "rcx_msg_wait",
+              "inputs": {
+                "TIMEOUT": { "shadow": { "type": "math_number", "fields": { "NUM": 5000 } } }
+              }
+            },
+            { "kind": "block", "type": "rcx_msg_received" },
+            { "kind": "block", "type": "rcx_msg_read" }
           ]
         },
         { "kind": "category", "name": "Firmware", "colour": 20, "contents": [

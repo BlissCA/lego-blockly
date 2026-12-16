@@ -2033,7 +2033,7 @@ window.addEventListener("load", () => {
     },
     {
       "type": "rcx_msg",
-      "message0": "%1 msg %2",
+      "message0": "%1 send message %2",
       "args0": [
         { "type": "field_dropdown", "name": "DEVICE", "options": getRcxDropdown },
         {
@@ -2045,7 +2045,55 @@ window.addEventListener("load", () => {
       "inputsInline": true,
       "previousStatement": null,
       "nextStatement": null,
-      "colour": 20
+      "colour": 20,
+      "tooltip": "Broadcasts a message byte (1-255) to every RCX in sight (IR opcode 0xF7, no reply)."
+    },
+    {
+      "type": "rcx_msg_send_wait",
+      "message0": "%1 send message %2 and wait for reply, timeout %3 ms",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getRcxDropdown },
+        { "type": "input_value", "name": "MSG", "check": "Number" },
+        { "type": "input_value", "name": "TIMEOUT", "check": "Number" }
+      ],
+      "inputsInline": true,
+      "output": "Number",
+      "colour": 20,
+      "tooltip": "Broadcasts a message byte, then returns the first message an RCX sends back (a message equal to the one sent is ignored). 0 = no reply within the timeout (0 ms = no limit). Serial tower: it hears only for about 5 s after it sent something."
+    },
+    {
+      "type": "rcx_msg_wait",
+      "message0": "%1 wait for message, timeout %2 ms",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getRcxDropdown },
+        { "type": "input_value", "name": "TIMEOUT", "check": "Number" }
+      ],
+      "inputsInline": true,
+      "output": "Number",
+      "colour": 20,
+      "tooltip": "Returns a new message heard by the tower (from an RCX or the handset's Msg keys) at once if there is one, else waits for the next. 0 = timeout (0 ms = no limit). Serial tower: keeps its receiver on while waiting."
+    },
+    {
+      "type": "rcx_msg_received",
+      "message0": "%1 message received?",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getRcxDropdown }
+      ],
+      "inputsInline": true,
+      "output": "Boolean",
+      "colour": 20,
+      "tooltip": "True when the tower heard a message that was not read yet. Serial tower: it hears only for about 5 s after it sent something."
+    },
+    {
+      "type": "rcx_msg_read",
+      "message0": "%1 received message",
+      "args0": [
+        { "type": "field_dropdown", "name": "DEVICE", "options": getRcxDropdown }
+      ],
+      "inputsInline": true,
+      "output": "Number",
+      "colour": 20,
+      "tooltip": "The latest message heard by the tower (0 = none since Run). Reading it clears 'message received?'."
     },
     {
       "type": "rcx_pwroff",
@@ -8496,7 +8544,8 @@ Blockly.Blocks['rcx_getval'] = {
       ],
       "inputsInline": true,
       "output": "Number",
-      "colour": 20
+      "colour": 20,
+      "tooltip": "Asks the RCX for a value (opcode 0x12). Source MSG reads the RCX's own message buffer: for one RCX only (several RCX would all answer); for messages between several RCX use the Messages blocks."
     });
 
     this.setFieldValue("9", "SOURCE");
