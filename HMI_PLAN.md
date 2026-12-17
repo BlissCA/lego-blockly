@@ -28,8 +28,8 @@ The existing Interactive Control blocks stay unchanged. The old, commented-out H
 
 ## 2. What the user sees (walkthrough)
 
-1. Click **HMI** in the "Program | HMI" bar above the work area. An empty screen (1280 x 800)
-   opens in Design mode, with the widget list on the left and the property panel on the right.
+1. Click **HMI** in the "Program | HMI" bar above the work area. An empty screen (sized to the
+   available area) opens in Design mode, with the widget list on the left and the property panel on the right.
 2. Drag a **Slider** onto the screen. It is named `Slider1` and its tag `Slider1` is created
    automatically (0..100, step 1, retained).
 3. Click **Program**, add `set motor speed to (HMI tag [Slider1])` in a loop. The tag dropdown
@@ -46,13 +46,33 @@ it is used, adds a description.
 
 ### 3.1 The Program | HMI bar
 - A bar above the work area: `[Program] [HMI]` and a view button `[Full | Docked]`.
-- Shortcut to switch Program / HMI: **F9** (to confirm: Ctrl+H is Chrome's history, F2 is
-  often "rename").
-- **Full**: the HMI covers the Blockly area; the Devices / Status panel stays at the right.
-  Blockly stays loaded underneath (hidden, not destroyed); coming back calls
-  `Blockly.svgResize` so the switch is instant.
-- **Docked**: the HMI is a pane between the Blockly area and the right panel, with a splitter
-  (width saved in localStorage). Program and HMI are visible together.
+- Shortcut to switch Program / HMI: **F9** (owner OK; free on Windows 11, to check on Linux /
+  macOS, where it could be changed).
+- **Full**: the HMI covers the **whole app window**: the top bar, the Blockly area with its
+  toolbox, and the Devices / Status panel. Blockly stays loaded underneath (hidden, not
+  destroyed); coming back calls `Blockly.svgResize` so the switch is instant. What stays
+  reachable is a thin **HMI bar** (section 3.4).
+- **Docked**: the HMI is a pane between the Blockly area and the Devices / Status panel, with a
+  splitter (width saved in localStorage) and a collapse button like the right panel's
+  (collapsed = a thin strip with ◀; the iframe then gets no updates). Program and HMI are
+  visible together.
+
+### 3.4 HMI bar (Full mode)
+Covering the whole window hides the app's Run / STOP buttons and the Status messages, so a
+thin bar (28 px) stays at the top of the HMI in Full mode:
+
+`[◀ Program]  [Design | Run]  [▶ Run] [■ STOP]  ● program running   last Status line…`
+
+- STOP is always one click away (safety), whatever is on the screen.
+- The last Status line is shown (errors in red, e.g. "device lost"); clicking it opens the
+  Devices / Status panel as an overlay on the right, closed by a click outside or Escape.
+- In Docked mode the app's own bar and panel are visible, so the HMI pane only has its
+  Design | Run switch.
+
+### 3.5 Design mode vs Run mode
+- **Design**: widget list (left), property panel (right), designer toolbar.
+- **Run**: the widget list, property panel and designer toolbar go away; only the screen is
+  shown (plus the HMI bar in Full mode). The view (section 9.1) uses the whole area.
 
 ### 3.2 Why inside the page
 The program runs in the main page. When the HMI is visible, the main page is visible, so Chrome
@@ -125,10 +145,23 @@ as a change. The HMI always displays the latest value, whoever wrote it.
   "was pressed" memories), through main.js's existing `programStarting` point.
 - Saved file: every tag's `value`. On Load, a tag with **Retain** gets its saved value, a tag
   without Retain gets its `initial` value.
-- Defaults: slider, numeric input, On / Off button: retained. Push (momentary) button: never
-  retained (its value is always false at load; the Retain box is disabled for its tag).
-  Output tags (display, indicator, fill): retained too (a display shows its last value after
-  load; untick Retain to start from the initial value).
+- Defaults: every tag is retained (slider, numeric input, On / Off button, and the outputs:
+  display, indicator, fill), except the Push (momentary) button's tag: never retained (always
+  false at load; its Retain box is disabled). Tags are like variables: the program is
+  responsible for initialising and writing its outputs; a display shows the last value written
+  until the program writes a new one. Without Retain, the tag starts at its initial value
+  after Load.
+
+### 4.9 System tags (read-only)
+So the operator can tell "live" values from old ones, the store provides read-only tags under
+the reserved prefix `System.` (refused for user tags; listed greyed in the Tags tab, usable in
+widgets and blocks):
+- `System.running` (boolean): the main program or one of its tasks runs;
+- `System.state` (text): "stopped", "running", "stopped by an error".
+
+A ready-made use: an Indicator bound to `System.running` (green "running" / grey "stopped").
+Screen option (More…): **"Dim outputs when no program runs"** (default off): display, indicator
+and fill widgets are drawn at 50 % opacity while `System.running` is false.
 - Values moving does **not** mark the project as modified; design and tag-list changes do.
   Save writes the current values.
 
@@ -260,9 +293,8 @@ and load all happen in one place; the iframe is a view and an editor.
 
 ## 9. Designer
 
-- Toolbar: Design / Run switch, screen size (presets 800x480, 1024x600, 1280x800,
-  1920x1080, custom), background, view (Fit / Fit width / 100 % with scroll bars), zoom
-  (−, 100 %, +), grid on / off, undo, redo, Tags tab.
+- Toolbar: Design / Run switch, screen size (section 9.1), background, view (Fit / Fit width /
+  100 % with scroll bars), zoom (−, 100 %, +), grid on / off, undo, redo, Tags tab.
 - Widget list on the left (drag onto the screen, or click = add at the centre).
 - Property panel on the right (basic fields, then "More…").
 - Single selection; 8 resize handles; drag to move; grid snap 10 px (Alt held = no snap);
@@ -272,16 +304,79 @@ and load all happen in one place; the iframe is a view and an editor.
 - Background image: on upload "Screen takes the image size" or "Image fits the screen"
   (stretch / contain / cover). Images are scaled down to 4096 px at most and converted to WebP
   (JPEG if not supported); over 1 MB after conversion: a warning.
-- Scaling: the screen is one element of the design size with `transform: scale()`; text,
-  borders and images scale with it.
 - Design while a program runs: allowed; widgets keep showing live values and ignore input.
+
+### 9.1 Screen size and scaling rules
+
+Two separate things:
+- the **screen size** (W x H, in design pixels): the coordinate space of the screen, saved in
+  the project; every object's x, y, width, height and font size are in design pixels;
+- the **view**: how that screen is shown in the area available right now (window size, Full or
+  Docked, Run or Design). The view only computes a display scale; it never changes the
+  project.
+
+**Initial screen size.** When an HMI is created (first Design of a project without HMI), the
+screen size is the area the screen gets in **Full + Run** mode at that moment (the window
+minus the HMI bar), rounded down to 10 px; e.g. a maximised window on a 1920 x 1080 display at
+100 % Windows scaling gives about 1910 x 950. Shown in the toolbar, editable at any time.
+(Sizes are CSS pixels: with Windows scaling at 150 % the same display gives about 1270 x 630.)
+
+**Views** (chosen separately for Full and Docked, saved in the project; defaults: Full = Fit,
+Docked = Fit width):
+| View | Display scale | Space left over |
+|---|---|---|
+| Fit | `min(areaW / W, areaH / H)`: the whole screen visible, proportions kept | centred, background colour around |
+| Fit width | `areaW / W` | vertical scroll bar if the screen is taller |
+| 100 % | 1 | scroll bars to pan when the area is smaller |
+
+Plus a zoom in Design mode (−, 100 %, +, Ctrl+wheel) on top of the view. Stretching with
+distortion (different X and Y scales) is not offered as a view: circles would become ellipses
+and text would be squashed.
+
+**At run time (any change of the available area):** maximising or resizing the window,
+switching Full / Docked, moving the splitter, collapsing the right panel: only the display
+scale is recomputed (one CSS `transform: scale()` on the screen element; text, borders and
+images follow). Objects never move relative to each other, nothing is saved, no event reaches
+the program.
+
+**Changing the screen size (Design mode only).** Toolbar "Screen size…": presets (800 x 480,
+1024 x 600, 1280 x 800, 1920 x 1080), custom W x H, and **"Use the available area"** (the
+current Full + Run area, as for the initial size). Then one of:
+
+1. **Keep objects as they are** (default when only one side changes): positions and sizes
+   unchanged.
+   - Bigger screen: more empty room at the right / bottom.
+   - Smaller screen: objects that end up partly or wholly outside are kept, not deleted. In
+     Design the area outside the screen is drawn hatched and those objects stay visible and
+     selectable there; in Run they are cut off. A warning lists them: "3 objects are outside
+     the new screen" [Move them inside] [Keep]. "Move inside" shifts each one in (and shrinks
+     it only if it is larger than the screen).
+2. **Scale proportionally** (recommended when both sides change): one factor
+   `s = min(newW / W, newH / H)` for everything: x, y, width, height, font sizes, border
+   widths, corner radius; the content keeps its proportions and sits at the top left, the
+   leftover strip (right or bottom) stays empty.
+3. **Scale to fill**: `sx = newW / W` for x and width, `sy = newH / H` for y and height (the
+   layout uses the whole new screen), while what must not be distorted uses `min(sx, sy)`:
+   font sizes, border widths, corner radius, and round shapes (a round Indicator keeps its
+   centre and gets a diameter `min(w, h)`). An Image keeps its own fit rule (contain / cover /
+   stretch) inside its new box.
+
+Common rules for 2 and 3: values rounded to whole pixels, font size at least 6 px, borders at
+least 1 px when they were at least 1 px, widths / heights at least 8 px; grid snap is not
+re-applied (it would move objects); the background image is re-fitted with its own fit rule;
+the whole change is one undo step. Scaling down then up again is not exactly the original
+(rounding): undo is the way back.
+
+Background image and screen size: "Screen takes the image size" sets W x H to the image size
+(scaled down to at most 4096 px on its longer side), then the same 3 choices apply to the
+objects already placed; "Image fits the screen" keeps W x H.
 
 ## 10. Save format (in the project JSON, next to `legoDevices`)
 
 ```json
 "legoHmi": {
   "version": 1,
-  "screen": { "w": 1280, "h": 800, "view": "fit", "grid": 10 },
+  "screen": { "w": 1910, "h": 950, "views": { "full": "fit", "docked": "fitWidth" }, "grid": 10, "dimWhenStopped": false },
   "tags": [ { "name": "Train.speed", "type": "number", "value": 35, "initial": 0, "retain": true, "description": "" } ],
   "pages": [
     { "id": "Main", "kind": "page", "background": { "asset": "img1", "fit": "cover", "color": "#20242a" },
@@ -334,7 +429,11 @@ Owner in the browser:
 1. Program | HMI switch (button and F9), Full and Docked, splitter; Blockly intact after
    switching.
 2. Drop each widget, move, resize, grid, nudge, duplicate, delete, undo / redo.
-3. Background image both ways; views Fit / Fit width / 100 % with a small window.
+3. Background image both ways; views Fit / Fit width / 100 % with a small window; maximise /
+   restore the window in Run (only the scale changes); screen size changes with the 3 choices
+   (bigger and smaller, objects outside the screen, undo).
+3b. Full mode: the HMI bar's STOP, Run, status line (an error shows in red, click opens the
+   panel); `System.running` indicator.
 4. Slider → motor speed in a Loop; the program writes the tag → the slider moves.
 5. Push button "was pressed" in a slow loop (1 s wait): one quick click = one true; held =
    "is held" true until release; release when switching to Program or the window losing focus.
@@ -355,10 +454,16 @@ Owner in the browser:
 4. Tag editor with Used by, rename, delete; save / load.
 5. Owner tests, fixes, CLAUDE.md.
 
-## 14. Points to confirm
+## 14. Decisions (owner, 2026-12-17)
 
-1. Shortcut **F9** for Program / HMI?
-2. "changed?" / "wait for change" react to **operator** changes only (section 4.6)?
-3. Docked pane **between Blockly and the right panel** (the right panel can still be collapsed)?
-4. Output tags (display, indicator, fill) **retained by default** too, or not?
-5. Default screen **1280 x 800**, grid **10 px**?
+1. Shortcut **F9** for Program / HMI.
+2. "changed?" / "wait for change" react to **operator** changes only.
+3. Docked pane between Blockly and the Devices / Status panel, collapsible like it.
+4. Output tags retained by default too; `System.running` / `System.state` show whether the
+   values are live.
+5. Initial screen size = the available Full + Run area; grid 10 px; scaling rules in 9.1.
+6. Full mode covers the whole window, with the HMI bar (Program, Design | Run, Run, STOP,
+   status line).
+
+Still open: the HMI bar contents (section 3.4) and the "Dim outputs" option (section 4.9) are
+proposals.
