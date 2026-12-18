@@ -208,8 +208,21 @@
 
       // Reload the page automatically when a new service worker activates: at most once per 10 s
       // (a deploy still spreading over GitHub's servers could otherwise make it reload again and again)
+      // Only right after the page opened, with no program running and no device connected: later a reload
+      // would kill a running program / the device links (owner, 2026-12-17: with DevTools "Update on reload"
+      // checked, the HMI iframe's load reinstalled the service worker and reloaded the page at every HMI click).
+      // The app's files are fetched network-first, so a page left as it is already runs the fresh files.
       window.swReloadOnce = function () {
         if (window._swReloading) return;
+        const busy = window.isProgramRunning || (window.deviceManager?.devices?.length || 0) > 0;
+        if (performance.now() > 8000 || busy) {
+          if (!window._swReloadTold) {
+            window._swReloadTold = true;
+            console.info("Service worker changed: no automatic reload (page already in use).");
+            window.logStatus?.("A new version of LEGO Blockly is ready: reload the page (F5) to use it.");
+          }
+          return;
+        }
         let last = 0;
         try { last = Number(sessionStorage.getItem("swReloadAt")) || 0; } catch (e) {}
         if (Date.now() - last < 10000) { console.warn("Service worker changed again: reload skipped (one per 10 s)."); return; }
