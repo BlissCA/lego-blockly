@@ -206,10 +206,18 @@
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./service-worker.js");
 
-      // Reload the page automatically when a new service worker activates
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
+      // Reload the page automatically when a new service worker activates: at most once per 10 s
+      // (a deploy still spreading over GitHub's servers could otherwise make it reload again and again)
+      window.swReloadOnce = function () {
+        if (window._swReloading) return;
+        let last = 0;
+        try { last = Number(sessionStorage.getItem("swReloadAt")) || 0; } catch (e) {}
+        if (Date.now() - last < 10000) { console.warn("Service worker changed again: reload skipped (one per 10 s)."); return; }
+        window._swReloading = true;
+        try { sessionStorage.setItem("swReloadAt", String(Date.now())); } catch (e) {}
         window.location.reload();
-      });
+      };
+      navigator.serviceWorker.addEventListener("controllerchange", () => window.swReloadOnce());
     }
   </script>
   

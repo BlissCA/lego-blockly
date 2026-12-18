@@ -1991,9 +1991,11 @@ if ("serviceWorker" in navigator) {
       });
     });
 
-    // Reload when the new SW takes control
+    // Reload when the new SW takes control: at most once per 10 s (shared with the handler in index.html).
+    // Right after a deploy, GitHub Pages' servers can answer with the old and the new version in turn: every
+    // reload then found a "new" service worker and reloaded again (owner, 2026-12-17: the page kept reloading).
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      window.location.reload();
+      window.swReloadOnce?.();
     });
 
   });

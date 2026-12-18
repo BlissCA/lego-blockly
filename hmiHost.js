@@ -244,8 +244,7 @@ function setFull(on) {
 
 function setDocked(on) {
   docked = Boolean(on);
-  lsSet("hmiDocked", docked ? "1" : "0");
-  if (docked) { collapsed = false; lsSet("hmiDockCollapsed", "0"); }
+  if (docked) collapsed = false;
   applyLayout();
 }
 
@@ -398,7 +397,7 @@ function init(workspace) {
   el.programBtn.onclick = () => setFull(false);
   el.hmiBtn.onclick = () => setFull(true);
   el.dockCheck.onchange = () => setDocked(el.dockCheck.checked);
-  el.dockToggle.onclick = () => { collapsed = !collapsed; lsSet("hmiDockCollapsed", collapsed ? "1" : "0"); applyLayout(); };
+  el.dockToggle.onclick = () => { collapsed = !collapsed; applyLayout(); };
   document.getElementById("hmiBarProgram").onclick = () => setFull(false);
   document.getElementById("hmiBarRun").onclick = () => document.getElementById("runBtn")?.click();
   document.getElementById("hmiBarStop").onclick = () => document.getElementById("stopBtn")?.click();
@@ -427,8 +426,9 @@ function init(workspace) {
     wsTimer = setTimeout(() => { if (isVisible()) sendTags(); }, 400);
   });
 
-  docked = lsGet("hmiDocked", "0") === "1";
-  collapsed = lsGet("hmiDockCollapsed", "0") === "1";
+  // Every start (F5, app reopened): Program view, no docked pane (owner). Only the pane's width is remembered.
+  docked = false;
+  collapsed = false;
   status(lastStatus);
   applyLayout();
 }

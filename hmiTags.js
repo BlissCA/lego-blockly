@@ -430,7 +430,7 @@ export class HmiTagStore {
   // ---------------- document: design, save, load ----------------
 
   defaultScreen(w = 1280, h = 800) {
-    return { w, h, views: { full: "fit", docked: "fitWidth" }, grid: 10, dimWhenStopped: false };
+    return { w, h, views: { full: "100", docked: "100" }, grid: 10, dimWhenStopped: false };
   }
 
   isEmpty() {

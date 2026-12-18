@@ -575,7 +575,7 @@ function screenProps(panel) {
       null, bg.fit || "cover", v => { pg.background = { ...bg, fit: v }; render(); commit(); })));
   }
   for (const [pl, label] of [["full", "View in Full mode"], ["docked", "View when docked"]]) {
-    panel.append(field(label, propInput(null, { type: "enum", options: VIEWS }, null, sc.views?.[pl] || "fit", v => {
+    panel.append(field(label, propInput(null, { type: "enum", options: VIEWS }, null, sc.views?.[pl] || "100", v => {
       sc.views = { ...(sc.views || {}), [pl]: v }; layoutView(); commit(); updateToolbar();
     })));
   }

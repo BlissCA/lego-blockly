@@ -88,14 +88,14 @@ export function tagInfo(name) {
 function defaultScreen(area) {
   const w = Math.max(320, Math.floor(area.w / 10) * 10);
   const h = Math.max(240, Math.floor(area.h / 10) * 10);
-  return { w, h, views: { full: "fit", docked: "fitWidth" }, grid: 10, dimWhenStopped: false };
+  return { w, h, views: { full: "100", docked: "100" }, grid: 10, dimWhenStopped: false };
 }
 
 function ensureDocument() {
   let changed = false;
   if (!S.design.screen) { S.design.screen = defaultScreen(S.area); changed = true; }
   const sc = S.design.screen;
-  sc.views = { full: "fit", docked: "fitWidth", ...(sc.views || {}) };
+  sc.views = { full: "100", docked: "100", ...(sc.views || {}) };
   if (!(sc.grid >= 0)) sc.grid = 10;
   if (!Array.isArray(S.design.pages) || !S.design.pages.length) {
     S.design.pages = [{ id: "Main", kind: "page", background: { color: "#f4f6f8" }, objects: [] }];
@@ -243,7 +243,7 @@ function applyValues(values) {
 // ---------------- view ----------------
 
 export function currentView() {
-  return screen()?.views?.[S.placement] || (S.placement === "full" ? "fit" : "fitWidth");
+  return screen()?.views?.[S.placement] || "100";
 }
 
 export function layoutView() {
