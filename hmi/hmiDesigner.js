@@ -238,7 +238,7 @@ function select(id) {
   const box = id ? objectElement(id) : null;
   if (box && !isRun()) {
     box.classList.add("sel");
-    for (const d of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) box.append(h("div", { class: "handle " + d, "data-dir": d }));
+    for (const d of ["nw", "n", "ne", "e", "se", "s", "sw", "w"]) box.append(h("div", { class: "handle h-" + d, "data-dir": d }));   // h-w, not w: .w is the widget class
   }
   refreshProps();
 }

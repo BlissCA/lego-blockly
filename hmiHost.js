@@ -387,8 +387,10 @@ function init(workspace) {
   frame = document.getElementById("hmiFrame");
   if (!el.pane || !frame) { console.warn("HMI: page elements missing"); return; }
 
-  // the iframe is reloaded (or loaded): it says "ready" again; nothing may stay held
-  frame.addEventListener("load", () => { frameReady = false; store.releaseAll(); });
+  // The iframe is (re)loaded: nothing may stay held. Do NOT reset frameReady here: the page's "ready"
+  // message can arrive BEFORE this load event (it did on the owner's PC), and resetting it then silenced
+  // every later message (tag answers timed out after 3 s, no tags created). A reloaded page says "ready" again.
+  frame.addEventListener("load", () => store.releaseAll());
 
   window.addEventListener("message", onMessage);
   store.onValues(values => { if (isVisible()) send("values", { values }); });
