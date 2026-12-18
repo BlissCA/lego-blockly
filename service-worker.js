@@ -11,15 +11,28 @@ const ASSETS = [
   "./main.js",
   "./topicBus.js",
   "./mqttClient.js",
+  "./hmiTags.js",
+  "./hmiHost.js",
+  "./hmi/hmi.html",
+  "./hmi/hmi.css",
+  "./hmi/hmi.js",
+  "./hmi/hmiRuntime.js",
+  "./hmi/hmiDesigner.js",
+  "./hmi/widgets/registry.js",
+  "./hmi/widgets/inputs.js",
+  "./hmi/widgets/outputs.js",
+  "./hmi/widgets/shapes.js",
   "./styles.css",
   "./manifest.json",
 
   // Blocks
   "./blocks/lego_blocks.js",
+  "./blocks/hmi_blocks.js",
   "./blocks/keyboard_blocks.js",
 
   // Generators
   "./generators/lego_generators.js",
+  "./generators/hmi_generators.js",
 
   // Toolbox
   "./toolbox/toolbox.js",

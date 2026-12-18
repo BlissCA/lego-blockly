@@ -1,43 +1,36 @@
-/* global Blockly */
+// HMI blocks -> JavaScript (hmiTags.js). All synchronous except the wait: a loop made only of HMI blocks
+// needs the Loop block or "yield", like any other loop.
 const javascriptGenerator = Blockly.JavaScript;
 
-//
-// BUTTON dummy empty generator
-//
-javascriptGenerator.forBlock["hmi_button_ui"] = function (block) {
-  return "";
+function hmiTagCode(block) {
+  const v = block.getFieldValue("TAG");
+  return JSON.stringify((window.HMI_TAG_PLACEHOLDERS || []).includes(v) ? "" : (v || ""));
+}
+
+javascriptGenerator.forBlock["hmi_set"] = function (block) {
+  const v = javascriptGenerator.valueToCode(block, "VALUE", javascriptGenerator.ORDER_NONE) || "0";
+  return `shouldStop();\nwindow.hmiTags.set(${hmiTagCode(block)}, ${v});\n`;
 };
 
-//
-// BUTTON STATE
-//
-javascriptGenerator.forBlock["hmi_button_state"] = function (block) {
-  const tag = block.getFieldValue("TAG");
-  console.log("HMI Button State tag:", tag);
-  return [`window.hmi.button["${tag}"] === true`, javascriptGenerator.ORDER_ATOMIC];
+javascriptGenerator.forBlock["hmi_change"] = function (block) {
+  const d = javascriptGenerator.valueToCode(block, "DELTA", javascriptGenerator.ORDER_NONE) || "1";
+  return `shouldStop();\nwindow.hmiTags.change(${hmiTagCode(block)}, ${d});\n`;
 };
 
-//
-// INDICATOR
-//
-javascriptGenerator.forBlock["hmi_indicator"] = function (block) {
-  const tag = block.getFieldValue("TAG");
-  return `window.hmi.indicator["${tag}"] = true;\n`;
+javascriptGenerator.forBlock["hmi_get"] = function (block) {
+  return [`window.hmiTags.get(${hmiTagCode(block)})`, javascriptGenerator.ORDER_FUNCTION_CALL];
 };
 
-//
-// SLIDER
-//
-javascriptGenerator.forBlock["hmi_slider"] = function (block) {
-  const tag = block.getFieldValue("TAG");
-  return [`window.hmi.slider["${tag}"]`, javascriptGenerator.ORDER_ATOMIC];
+javascriptGenerator.forBlock["hmi_changed"] = function (block) {
+  return [`window.hmiTags.takeChanged(${hmiTagCode(block)})`, javascriptGenerator.ORDER_FUNCTION_CALL];
 };
 
-//
-// DISPLAY
-//
-javascriptGenerator.forBlock["hmi_display"] = function (block) {
-  const tag = block.getFieldValue("TAG");
-  const text = javascriptGenerator.valueToCode(block, "TEXT", javascriptGenerator.ORDER_NONE) || '""';
-  return `window.hmi.display["${tag}"] = ${text};\n`;
+javascriptGenerator.forBlock["hmi_wait"] = function (block) {
+  const ms = javascriptGenerator.valueToCode(block, "MS", javascriptGenerator.ORDER_NONE) || "0";
+  return [`(await window.hmiTags.waitChange(${hmiTagCode(block)}, ${ms}, shouldStop))`, javascriptGenerator.ORDER_ATOMIC];
+};
+
+javascriptGenerator.forBlock["hmi_button"] = function (block) {
+  const fn = block.getFieldValue("MODE") === "HELD" ? "isHeld" : "takePressed";
+  return [`window.hmiTags.${fn}(${hmiTagCode(block)})`, javascriptGenerator.ORDER_FUNCTION_CALL];
 };

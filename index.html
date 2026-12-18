@@ -136,8 +136,32 @@
   <!-- Your Blockly container, etc. -->
  
   <main id="main-layout">
-    <div id="blockly-container">
-      <div id="blocklyDiv"></div>
+    <div id="work-area">
+      <!-- Program | HMI (hmiHost.js). HMI = over the whole window (F9); "beside the program" = the docked pane -->
+      <div id="viewBar">
+        <button id="viewProgramBtn" type="button" class="viewTab active" title="The Blockly program (F9: Program / HMI)">Program</button>
+        <button id="viewHmiBtn" type="button" class="viewTab" title="The HMI screen over the whole window (F9)">HMI</button>
+        <label id="hmiDockLabel" title="Show the HMI screen in a pane next to the program">
+          <input type="checkbox" id="hmiDockCheck"> HMI beside the program
+        </label>
+      </div>
+      <div id="work-row">
+        <div id="blockly-container">
+          <div id="blocklyDiv"></div>
+        </div>
+        <div id="hmiPane" class="hidden">
+          <div id="hmiSplitter" title="Drag to change the width"></div>
+          <button id="hmiDockToggle" type="button" title="Fold the HMI pane">&#9654;</button>
+          <div id="hmiBar">
+            <button id="hmiBarProgram" type="button" title="Back to the program (F9)">&#9664; Program</button>
+            <button id="hmiBarRun" type="button" title="Run the program">&#9654; Run</button>
+            <button id="hmiBarStop" type="button" title="Stop the program and the motors">&#9632; STOP</button>
+            <span id="hmiRunDot"></span><span id="hmiRunText">stopped</span>
+            <span id="hmiStatusLine" title="Click: show the Devices / Status panel"></span>
+          </div>
+          <iframe id="hmiFrame" title="HMI screen"></iframe>
+        </div>
+      </div>
     </div>
 
     <aside id="right-panel">

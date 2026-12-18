@@ -431,6 +431,21 @@ const toolbox = {
       ]
     },
 
+    {
+      "kind": "category",
+      "name": "HMI",
+      "colour": "260",
+      "contents": [
+        { "kind": "label", "text": "HMI screen: Program | HMI bar above (F9)" },
+        { "kind": "block", "type": "hmi_set", "inputs": { "VALUE": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } } } },
+        { "kind": "block", "type": "hmi_change", "inputs": { "DELTA": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } } } },
+        { "kind": "block", "type": "hmi_get" },
+        { "kind": "block", "type": "hmi_changed" },
+        { "kind": "block", "type": "hmi_wait", "inputs": { "MS": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } } } },
+        { "kind": "block", "type": "hmi_button" }
+      ]
+    },
+
     {"kind": "category", "name": "Int. A", "colour": 35, "contents": [
         {
           "kind": "category",
@@ -4173,19 +4188,6 @@ const toolbox = {
     }
     */
 
-   
-      /*     {
-      "kind": "category",
-      "name": "HMI",
-      "colour": 45,
-      "contents": [
-        { "kind": "block", "type": "hmi_button_ui" },
-        { "kind": "block", "type": "hmi_button_state" },
-        { "kind": "block", "type": "hmi_indicator" },
-        { "kind": "block", "type": "hmi_slider" },
-        { "kind": "block", "type": "hmi_display" }
-      ]
-    } */
   ]
 };
 

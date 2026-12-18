@@ -3,11 +3,14 @@ const javascriptGenerator = Blockly.JavaScript;
 
 // import "./field_password.js"; // (used by MQTT blocks)
 
+// HMI tag store (before the HMI blocks: their dropdowns list its tags)
+import "./hmiTags.js";
+
 // Custom blocks + generators
 import "./blocks/lego_blocks.js";
-//import "./blocks/hmi_blocks.js";
+import "./blocks/hmi_blocks.js";
 import "./generators/lego_generators.js";
-//import "./generators/hmi_generators.js";
+import "./generators/hmi_generators.js";
 import "./blocks/keyboard_blocks.js";
 
 // Toolbox
@@ -38,6 +41,9 @@ import "./topicBus.js";
 
 // MQTT client (Messaging -> MQTT blocks)
 import "./mqttClient.js";
+
+// HMI screen: Program | HMI view, docked pane, messages with the HMI page (hmi/hmi.html)
+import "./hmiHost.js";
 
 let currentProjectName = "lego-project";
 let currentProjectFileHandle = null;
@@ -704,21 +710,6 @@ window.ONCHG = function(id, currentValue) {
   return (prev !== currentValue);
 };
 
-/* // ---------------- HMI STATE ----------------
-window.hmi = {
-  button: {},
-  slider: {},
-  indicator: {},
-  display: {}
-};
-
-// Reset button presses each scan
-window.resetHMI = function () {
-  for (const id in window.hmi.button) {
-    window.hmi.button[id] = false;
-  }
-}; */
-
 window.onbeforeunload = (e) => {
   if (isDirty) {
     e.preventDefault();
@@ -733,7 +724,16 @@ function logStatus(msg) {
   const time = new Date().toLocaleTimeString();
   el.textContent += `[${time}] ${msg}\n`;
   el.scrollTop = el.scrollHeight;
+  window.hmiHost?.status(msg);   // last line in the HMI bar (Full mode)
 }
+
+// The project changed outside the Blockly workspace (HMI design, tags)
+window.markProjectDirty = function () {
+  if (!isDirty) {
+    isDirty = true;
+    updateProjectNameField();
+  }
+};
 
 window.logStatus = logStatus;
 
@@ -1138,6 +1138,8 @@ window.updateBlockDisplay = function(blockId, value) {
 // stopped: ended by STOP ("Program stopped" is already in the Status panel)
 function onProgramFinished(stopped = false) {
   window.isProgramRunning = false;
+  if (!window.hmiTagsErrorEnd) window.hmiTags?.programEnded("stopped");
+  window.hmiTagsErrorEnd = false;
   window.topicBus?.programEnded();   // topics: stop collecting unless a task still runs
   window.mqttClient?.programEnded();   // MQTT: unsubscribe unless a task still runs
 
@@ -1282,6 +1284,8 @@ document.getElementById("runBtn").onclick = async () => {
   window.stopRequested = false;
   window.deviceManager.clearOptional?.();
   window.deviceManager.programStarting?.();   // "was pressed" / "new scan" memories from before Run are dropped
+  window.hmiTags?.programStarting();   // HMI: operator changes / presses from before Run are dropped (values kept)
+  window.hmiTagsErrorEnd = false;
   window.topicBus?.start();   // topics: collect from now on, every slot empty
   window.mqttClient?.start();   // MQTT: no subscriptions, no values (the connection stays)
 
@@ -1326,6 +1330,8 @@ document.getElementById("runBtn").onclick = async () => {
     if (!window.stopRequested && isCurrentRun()) {
       logStatus(err);
       console.error(err);
+      window.hmiTags?.programEnded("error");   // System.state = "stopped by an error"
+      window.hmiTagsErrorEnd = true;
       NamedTask.stopAll();
       NamedEventTimer.cancelAll();
     }
@@ -1627,6 +1633,8 @@ function projectJson() {
   const json = Blockly.serialization.workspaces.save(Blockly.getMainWorkspace());
   const devices = window.deviceManager?.exportDevices?.() || [];
   if (devices.length) json.legoDevices = { version: 1, devices };
+  const hmi = window.hmiTags?.exportHmi();   // tags (with their values), screen, widgets, pictures
+  if (hmi) json.legoHmi = hmi;
   return json;
 }
 
@@ -1730,6 +1738,9 @@ document.getElementById("loadBtn").onclick = async () => {
   upgradeOldBlocks(json);
   extractTasksFromJson(json);
 
+  // HMI first: the blocks' tag dropdowns then find their tags
+  window.hmiTags?.importHmi(json.legoHmi);
+
   try {
     Blockly.Events.disable();
     workspace.clear();
@@ -1737,6 +1748,7 @@ document.getElementById("loadBtn").onclick = async () => {
   } finally {
     Blockly.Events.enable();
   }
+  window.hmiHost?.projectChanged();
 
   // Its devices that are not connected: greyed out in the Devices list (Connect / Connect all)
   const waiting = window.deviceManager.importDevices(json.legoDevices?.devices);
@@ -1761,7 +1773,9 @@ document.getElementById("clearStatusBtn").onclick = () => {
   document.getElementById("statusLog").textContent = "";
 };
 
-document.getElementById("debugPackets").onchange = e => {
+// The checkbox may be commented out in index.html: without this check the line threw and stopped the rest of main.js
+const debugPacketsBox = document.getElementById("debugPackets");
+if (debugPacketsBox) debugPacketsBox.onchange = e => {
   debugLogPackets = e.target.checked;
   window.debugLogPackets = debugLogPackets;
   console.log("Debug packet logging:", debugLogPackets);
@@ -1809,6 +1823,8 @@ document.getElementById("newProjectBtn").onclick = async () => {
   updateProjectNameField();
 
   window.deviceManager.clearKnown();   // greyed-out devices belonged to the previous project
+  window.hmiTags?.clear();   // no HMI tags / screen
+  window.hmiHost?.projectChanged();
 
   logStatus("New project created.");
 };
@@ -1911,6 +1927,9 @@ workspace.addChangeListener(function(event) {
 
 });
 
+
+// HMI host: needs the workspace (tag rename in the blocks, "Used by", jump to a block)
+window.hmiHost?.init(workspace);
 
 // ------------------------------  Keyboard shortcuts ------------------------------
 document.addEventListener("keydown", onShortcut, { capture: true });

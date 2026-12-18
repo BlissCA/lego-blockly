@@ -1,6 +1,10 @@
 # LEGO Blockly HMI: phase 1 plan
 
-Status: proposal for the owner's approval (2026-12-17). No code yet.
+Status: approved 2026-12-17; phase 1 implemented the same day (headless-tested, not yet tested by
+the owner). Implementation notes: CLAUDE.md, section "HMI". Differences from the text below: the
+widgets are grouped in 3 files (`hmi/widgets/inputs.js`, `outputs.js`, `shapes.js`, one
+`registerWidget()` each, so a new widget can still be its own file); the view bar's dock control is a
+checkbox "HMI beside the program".
 
 ## 1. Goal and scope
 
