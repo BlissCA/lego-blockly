@@ -10,13 +10,15 @@ body { font-family: system-ui, sans-serif; font-size: 13px; display: flex; flex-
 #toolbar button, .props-buttons button, .tags-tools button { font: inherit; padding: 2px 8px; }
 button.primary { background: #2f80ed; color: #fff; border: 1px solid #1f6fd8; border-radius: 3px; }
 button.danger { color: #b00020; }
+#toolbar button.active { background: #cfe0fa; border: 1px solid #7aa7e6; border-radius: 3px; font-weight: 600; }
 #banner { padding: 4px 8px; background: #fff3cd; color: #6b4e00; border-bottom: 1px solid #e0c97a; }
 #main { flex: 1; display: flex; min-height: 0; position: relative; }
 #palette, #props { display: none; background: #fafafa; overflow-y: auto; box-sizing: border-box; }
 .mode-design #palette { display: block; width: 128px; flex: 0 0 auto; border-right: 1px solid #ccc; padding: 6px; }
 .mode-design #props { display: block; width: 250px; flex: 0 0 auto; border-left: 1px solid #ccc; padding: 6px 8px; }
-#designBtn { position: fixed; top: 4px; right: 4px; z-index: 50; font: inherit; padding: 3px 8px; opacity: 0.35;
-  background: #fff; border: 1px solid #999; border-radius: 4px; cursor: pointer; }
+/* Run mode: at the place of the toolbar's "Run mode" button (one toggle), faint until the pointer comes near */
+#designBtn { position: fixed; top: 4px; left: 6px; z-index: 50; font: inherit; padding: 2px 8px; opacity: 0.45;
+  background: #2f80ed; color: #fff; border: 1px solid #1f6fd8; border-radius: 3px; cursor: pointer; }
 #designBtn:hover, #designBtn:focus-visible { opacity: 1; }
 .mode-design #designBtn { display: none; }
 

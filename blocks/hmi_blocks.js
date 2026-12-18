@@ -190,14 +190,16 @@ Blockly.defineBlocksWithJsonArray([
     "message0": "HMI button %1 %2",
     "args0": [
       { "type": "field_dropdown", "name": "TAG", "options": getHmiTagDropdown },
-      { "type": "field_dropdown", "name": "MODE", "options": [["was pressed", "PRESSED"], ["is held", "HELD"]] }
+      { "type": "field_dropdown", "name": "MODE", "options": [["was pressed", "PRESSED"], ["was released", "RELEASED"], ["is held", "HELD"]] }
     ],
     "output": "Boolean",
     "colour": HMI_COLOUR,
     "extensions": ["hmi_tag_field"],
-    "tooltip": "For a Push (momentary) button. 'was pressed': true once per press (a press shorter than one pass of " +
-               "the loop still counts), then false until it is released and pressed again; read it in one place of the " +
-               "program only (the first read clears it). 'is held': true while the operator holds the button."
+    "tooltip": "Push (momentary) button: 'was pressed' / 'was released' = true once per press / per release (even a " +
+               "press shorter than one pass of the loop counts), then false until the next one; 'is held' = true while " +
+               "the operator holds it. On / Off (maintained) button: 'was pressed' / 'was released' = true once each time " +
+               "the operator switches it on / off; 'is held' = true while it is on. Only the operator's actions count " +
+               "(not the program's writes); read each one in one place of the program (the first read clears it). Run clears them."
   }
 ]);
 

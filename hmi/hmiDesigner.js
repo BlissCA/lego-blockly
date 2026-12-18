@@ -788,7 +788,8 @@ function buildToolbar() {
     h("button", { type: "button", id: "tbUndo", text: "↶", title: "Undo (Ctrl+Z)", onclick: undo }),
     h("button", { type: "button", id: "tbRedo", text: "↷", title: "Redo (Ctrl+Y)", onclick: redo }),
     h("span", { class: "sep" }),
-    h("button", { type: "button", id: "tbTags", text: "Tags", title: "Create, rename, delete tags; see where they are used", onclick: () => openTags() })
+    h("button", { type: "button", id: "tbTags", text: "Tags", title: "Tags: create, rename, delete; see where they are used (click again: back to the screen)",
+      onclick: () => { if ($("tagsPanel").hidden) openTags(); else closeTags(); } })
   );
   updateToolbar();
 }
@@ -888,9 +889,13 @@ async function deleteTagDialog(name) {
 
 function openTags() {
   $("tagsPanel").hidden = false;
+  $("tbTags")?.classList.add("active");
   drawTags();
 }
-function closeTags() { $("tagsPanel").hidden = true; }
+function closeTags() {
+  $("tagsPanel").hidden = true;
+  $("tbTags")?.classList.remove("active");
+}
 
 function drawTags() {
   const panel = $("tagsPanel");

@@ -3,7 +3,9 @@
 // - The store owns the whole HMI document of the project: tags, screen settings, pages (widgets) and images.
 //   The HMI page (hmi/hmi.html, in an iframe) only holds a copy; hmiHost.js passes messages between them.
 // - The program reads / writes a tag at once (a Map lookup, no await). Operator changes come from the HMI.
-// - "changed" and "pressed" are set by the OPERATOR only (the program does not see its own writes as changes).
+// - "changed", "pressed" and "released" are set by the OPERATOR only (the program does not see its own writes as
+//   changes). pressed / released = the tag went on / off: a Push button pressed / let go, an On / Off button
+//   switched on / off.
 // - Tag names: letters, digits, _ and . (groups: Train.speed), first a letter, 40 characters at most,
 //   unique without regard to case (as in Logix). "System." is reserved for the read-only system tags.
 // - Values reach the screen batched: once per animation frame, the latest value of each changed tag.
@@ -56,6 +58,11 @@ export function checkName(name, what = "Tag") {
   return null;
 }
 
+// "on" for pressed / released / is held: true, a number other than 0, a text other than "", "0", "false", "off"
+function isOn(v) {
+  return convert("boolean", v).value === true;
+}
+
 function programActive() {
   if (window.stopRequested) return false;
   if (window.isProgramRunning) return true;
@@ -64,7 +71,7 @@ function programActive() {
 
 export class HmiTagStore {
   constructor() {
-    this.tags = new Map();        // lower-case name -> { name, type, value, initial, retain, description, changed, pressed, held }
+    this.tags = new Map();        // lower-case name -> { name, type, value, initial, retain, description, changed, pressed, released, held }
     this.screen = null;           // { w, h, views: { full, docked }, grid, dimWhenStopped }
     this.pages = [];              // [{ id, kind, background, objects: [...] }]
     this.assets = {};             // id -> data URL
@@ -125,7 +132,7 @@ export class HmiTagStore {
       initial: init,
       retain: spec.retain !== false,
       description: String(spec.description ?? ""),
-      changed: false, pressed: false, held: false
+      changed: false, pressed: false, released: false, held: false
     });
     this._markDirty(name);
     return null;
@@ -260,10 +267,19 @@ export class HmiTagStore {
     return p;
   }
 
+  takeReleased(name) {
+    const t = this.find(name);
+    if (!t) { this._warn(name, `HMI tag ${name} is not defined`); return false; }
+    const r = t.released;
+    t.released = false;
+    return r;
+  }
+
+  // Push button: held now. On / Off button: on now (the program's own writes count: it may switch it off)
   isHeld(name) {
     const t = this.find(name);
     if (!t) { this._warn(name, `HMI tag ${name} is not defined`); return false; }
-    return t.held === true;
+    return t.held === true || (!this.isMomentary(t.name) && isOn(t.value));
   }
 
   // Waits for an operator change of the tag (at once if it already changed); its value, or "" after the
@@ -295,7 +311,10 @@ export class HmiTagStore {
     if (!t) return false;
     const c = convert(t.type, v);
     if (!c.ok || Object.is(c.value, t.value)) return false;
+    const was = isOn(t.value);
     t.value = c.value;
+    if (!was && isOn(t.value)) t.pressed = true;
+    if (was && !isOn(t.value)) t.released = true;
     this._operatorChanged(t);
     return true;
   }
@@ -314,6 +333,7 @@ export class HmiTagStore {
     const t = this.find(name);
     if (!t || !t.held) return;
     t.held = false;
+    t.released = true;
     const v = convert(t.type, false);
     if (v.ok) t.value = v.value;
     this._operatorChanged(t);
@@ -334,7 +354,7 @@ export class HmiTagStore {
 
   // Run: operator events from before Run are dropped (values are kept)
   programStarting() {
-    for (const t of this.tags.values()) { t.changed = false; t.pressed = false; }
+    for (const t of this.tags.values()) { t.changed = false; t.pressed = false; t.released = false; }
     this._warned.clear();
     this._outcome = "stopped";
   }

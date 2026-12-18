@@ -31,6 +31,6 @@ javascriptGenerator.forBlock["hmi_wait"] = function (block) {
 };
 
 javascriptGenerator.forBlock["hmi_button"] = function (block) {
-  const fn = block.getFieldValue("MODE") === "HELD" ? "isHeld" : "takePressed";
+  const fn = { HELD: "isHeld", RELEASED: "takeReleased" }[block.getFieldValue("MODE")] || "takePressed";
   return [`window.hmiTags.${fn}(${hmiTagCode(block)})`, javascriptGenerator.ORDER_FUNCTION_CALL];
 };
