@@ -491,11 +491,24 @@ function setBinding(o, name) {
   flushDesign();
 }
 
+// "More..." stays open once opened (the panel is rebuilt after every change),
+// and the panel keeps its scroll position while the same object is shown.
+let propsMoreOpen = false, propsShownId = null;
+
 function refreshProps() {
   const panel = $("props");
   if (!panel) return;
+  const o0 = isRun() ? null : selObj();
+  const sameId = o0 ? o0.id : "";
+  const keepScroll = sameId === propsShownId ? panel.scrollTop : 0;
+  propsShownId = sameId;
   panel.textContent = "";
   if (isRun()) return;
+  refreshPropsInto(panel);
+  panel.scrollTop = keepScroll;
+}
+
+function refreshPropsInto(panel) {
   const o = selObj();
   if (!o) return screenProps(panel);
   const def = getWidget(o.type);
@@ -540,6 +553,8 @@ function refreshProps() {
     for (const d of basic) panel.append(field(d.label, propInput(def, d, o, p[d.key], set(d.key))));
     if (more.length) {
       const det = h("details", { class: "more" }, h("summary", { text: "More..." }));
+      det.open = propsMoreOpen;
+      det.addEventListener("toggle", () => { propsMoreOpen = det.open; });
       for (const d of more) det.append(field(d.label, propInput(def, d, o, p[d.key], set(d.key))));
       panel.append(det);
     }
