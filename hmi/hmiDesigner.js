@@ -362,8 +362,16 @@ function buildPalette() {
     });
     pal.append(item);
   }
-  pal.append(h("div", { class: "pal-help", text: "Click an object to edit it. Drag to move, handles to resize; Alt = no grid. " +
-    "Arrows nudge (Shift: 10 px), Del deletes, Ctrl+D duplicates, Ctrl+Z / Ctrl+Y undo / redo. F9: Program / HMI." }));
+  const tips = [
+    "Click an object to edit it.",
+    "Drag to move it, drag a handle to resize it.",
+    "Arrows: move it one grid step.",
+    "Hold Alt (mouse or arrows): no snap, 1 px.",
+    "Del: delete. Ctrl+D: duplicate.",
+    "Ctrl+Z / Ctrl+Y: undo / redo.",
+    "F9: switch Program / HMI."
+  ];
+  pal.append(h("ul", { class: "pal-help" }, tips.map(t => h("li", { text: t }))));
 }
 
 // ---------------- property panel ----------------
@@ -1087,11 +1095,14 @@ function onKey(e) {
   if (!o || readOnly()) return;
   if (ctrl && k.toLowerCase() === "d") { e.preventDefault(); duplicate(); return; }
   if (k === "Delete" || k === "Backspace") { e.preventDefault(); deleteSelected(); return; }
-  const step = e.shiftKey ? 10 : 1;
-  const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[k];
+  // Arrows work like the mouse: to the next grid line (an object off the grid lands on it first);
+  // Alt (or the grid off) = 1 px. preventDefault also keeps Alt+Left / Right from going back / forward.
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
   if (d) {
     e.preventDefault();
-    o.x += d[0]; o.y += d[1];
+    const g = e.altKey ? 0 : grid();
+    const next = (v, dir) => !dir ? v : !g ? v + dir : dir > 0 ? (Math.floor(v / g) + 1) * g : (Math.ceil(v / g) - 1) * g;
+    o.x = next(o.x, d[0]); o.y = next(o.y, d[1]);
     const b = objectElement(o.id);
     if (b) { b.style.left = o.x + "px"; b.style.top = o.y + "px"; }
     showGeometry(o);

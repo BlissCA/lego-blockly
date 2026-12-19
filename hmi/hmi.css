@@ -94,6 +94,8 @@ button.danger { color: #b00020; }
 .pal-item:hover { background: #eef3fb; }
 .pal-ghost { position: fixed; display: none; z-index: 1000; padding: 4px 8px; background: #2f80ed; color: #fff; border-radius: 4px; pointer-events: none; }
 .pal-help, .props-help { color: #666; font-size: 12px; margin-top: 10px; line-height: 1.35; }
+ul.pal-help { padding-left: 14px; margin-bottom: 0; }
+ul.pal-help li { margin-bottom: 3px; }
 
 /* ---------------- property panel ---------------- */
 .prop { display: block; margin-bottom: 6px; }
