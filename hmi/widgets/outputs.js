@@ -60,7 +60,8 @@ registerWidget({
 // The states table is the only definition: rows { value, color, text } with unique numbers, plus one
 // { other: true, color, text } row for any value no row has (text "" = show the value).
 // A boolean (tag or value) is read as false = 0, true = 1.
-export const INDICATOR_OFF = "#8a949e", INDICATOR_ON = "#2ecc40", INDICATOR_OTHER = "#4a5160";
+// every default is one of the quick colours (colorPicker.js): Button off grey, Button on green, LEGO dark grey
+export const INDICATOR_OFF = "#e2e6ea", INDICATOR_ON = "#2ecc40", INDICATOR_OTHER = "#6c6e68";
 export const INDICATOR_STATE_COLORS = [INDICATOR_OFF, INDICATOR_ON, "#fe8a18", "#ff0000", "#2f80ed", "#f2cd37", "#ac78ba", "#36aebf"];
 
 export function indicatorNumber(v) {
@@ -134,7 +135,7 @@ registerWidget({
     { key: "direction", label: "Direction", type: "enum", def: "ltr", basic: true,
       options: [["ltr", "Left to right"], ["rtl", "Right to left"], ["btt", "Bottom to top"], ["ttb", "Top to bottom"]] },
     { key: "fillColor", label: "Fill colour", type: "color", def: "#2f80ed" },
-    { key: "backColor", label: "Background", type: "color", def: "#e5e8ec" },
+    { key: "backColor", label: "Background", type: "color", def: "#e2e6ea" },
     { key: "showValue", label: "Show the value", type: "bool", def: true },
     { key: "decimals", label: "Decimals", type: "number", def: 0, min: 0, max: 6 },
     { key: "units", label: "Units", type: "text", def: "" },

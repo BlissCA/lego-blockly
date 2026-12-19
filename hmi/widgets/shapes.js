@@ -29,8 +29,8 @@ registerWidget({
   type: "rect", label: "Rectangle", base: "Rect", tagType: null,
   size: { w: 200, h: 120 },
   props: [
-    { key: "fill", label: "Fill colour", type: "color", def: "#dfe6ee", allowNone: true, basic: true },
-    { key: "borderColor", label: "Border colour", type: "color", def: "#7a8799", basic: true },
+    { key: "fill", label: "Fill colour", type: "color", def: "#e2e6ea", allowNone: true, basic: true },
+    { key: "borderColor", label: "Border colour", type: "color", def: "#a0a5a9", basic: true },
     { key: "borderWidth", label: "Border width", type: "number", def: 1, min: 0, max: 50 },
     { key: "radius", label: "Corner radius", type: "number", def: 6, min: 0, max: 500 }
   ],
