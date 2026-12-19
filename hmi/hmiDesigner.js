@@ -5,6 +5,7 @@ import {
   render, renderObject, removeObjectElement, objectElement, layoutView, setMode, designChanged, flushDesign, currentView
 } from "./hmiRuntime.js";
 import { allWidgets, getWidget, propsOf } from "./widgets/registry.js";
+import { colorButton, closeColorPopup } from "./colorPicker.js";
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$/;
 const SCALE_KEYS = ["fontSize", "borderWidth", "radius"];
@@ -394,12 +395,11 @@ function propInput(def, d, obj, value, onSet) {
     }
     case "color": {
       const none = value === null || value === "" || value === "none";
-      const c = h("input", { type: "color", value: none ? "#ffffff" : value });
-      c.addEventListener("change", () => { if (chk) chk.checked = false; onSet(c.value); });
       let chk = null;
+      const c = colorButton(none ? "#ffffff" : value, v => { if (chk) chk.checked = false; onSet(v); });
       if (d.allowNone) {
         chk = h("input", { type: "checkbox", checked: none });
-        chk.addEventListener("change", () => onSet(chk.checked ? null : c.value));
+        chk.addEventListener("change", () => onSet(chk.checked ? null : c.dataset.value));
         return h("span", { class: "color-row" }, c, h("label", { class: "none" }, chk, "none"));
       }
       return c;
@@ -435,10 +435,10 @@ function statesEditor(states, onSet) {
     box.textContent = "";
     list.forEach((s, i) => {
       const v = h("input", { type: "number", value: String(s.value ?? i), title: "Value" });
-      const c = h("input", { type: "color", value: s.color || "#8a949e", title: "Colour" });
+      const c = colorButton(s.color || "#8a949e", () => save(), { title: "Colour" });
       const t = h("input", { type: "text", value: s.text || "", placeholder: "text", title: "Text" });
-      const save = () => { list[i] = { value: Number(v.value) || 0, color: c.value, text: t.value }; onSet(list.map(x => ({ ...x }))); };
-      v.addEventListener("change", save); c.addEventListener("change", save); t.addEventListener("change", save);
+      const save = () => { list[i] = { value: Number(v.value) || 0, color: c.dataset.value, text: t.value }; onSet(list.map(x => ({ ...x }))); };
+      v.addEventListener("change", save); t.addEventListener("change", save);
       box.append(h("div", { class: "state-row" }, v, c, t,
         h("button", { type: "button", text: "✕", title: "Remove this state", onclick: () => { list.splice(i, 1); onSet(list.map(x => ({ ...x }))); draw(); } })));
     });
@@ -502,6 +502,7 @@ function refreshProps() {
   const sameId = o0 ? o0.id : "";
   const keepScroll = sameId === propsShownId ? panel.scrollTop : 0;
   propsShownId = sameId;
+  closeColorPopup();
   panel.textContent = "";
   if (isRun()) return;
   refreshPropsInto(panel);

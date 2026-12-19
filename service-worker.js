@@ -18,6 +18,7 @@ const ASSETS = [
   "./hmi/hmi.js",
   "./hmi/hmiRuntime.js",
   "./hmi/hmiDesigner.js",
+  "./hmi/colorPicker.js",
   "./hmi/widgets/registry.js",
   "./hmi/widgets/inputs.js",
   "./hmi/widgets/outputs.js",
