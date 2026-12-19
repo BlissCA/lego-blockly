@@ -4,6 +4,8 @@
 // registerWidget({
 //   type: "slider", label: "Slider", base: "Slider",      // base: start of the automatic names (Slider1...)
 //   tagType: "number" | "boolean" | "text" | null,         // null: no tag (Label, Rectangle, Image)
+//   tagTypes: ["number", "boolean"],                       // optional: other tag types accepted without a warning
+//   normalize(p, stored) -> p,                             // optional: fix up props (old saved forms)
 //   output: true,                                          // a display: dimmed when no program runs (screen option)
 //   size: { w, h },
 //   props: [{ key, label, type, def, basic, options, min, max, step, allowNone, allowEmpty }],
@@ -31,7 +33,12 @@ export function allWidgets() {
 export function propsOf(def, obj) {
   const p = {};
   for (const d of def.props) p[d.key] = obj.props && obj.props[d.key] !== undefined ? obj.props[d.key] : d.def;
-  return p;
+  return def.normalize ? def.normalize(p, obj.props || {}) : p;
+}
+
+// Tag types a widget accepts without a warning (the first one is the type of its automatic tag)
+export function tagTypesOf(def) {
+  return def.tagTypes || (def.tagType ? [def.tagType] : []);
 }
 
 // Shared helpers for the widgets

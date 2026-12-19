@@ -4,7 +4,8 @@ import {
   S, on, post, tagOp, requestRefs, screen, page, allObjects, objById, isRun, tagKnown, tagInfo,
   render, renderObject, removeObjectElement, objectElement, layoutView, setMode, designChanged, flushDesign, currentView
 } from "./hmiRuntime.js";
-import { allWidgets, getWidget, propsOf } from "./widgets/registry.js";
+import { allWidgets, getWidget, propsOf, tagTypesOf } from "./widgets/registry.js";
+import { INDICATOR_OFF, INDICATOR_OTHER, INDICATOR_STATE_COLORS } from "./widgets/outputs.js";
 import { colorButton, closeColorPopup } from "./colorPicker.js";
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$/;
@@ -428,27 +429,55 @@ function propInput(def, d, obj, value, onSet) {
   return h("span", { text: "?" });
 }
 
+// Indicator states table: one row per value (unique numbers) + the fixed "Other values" row.
 function statesEditor(states, onSet) {
-  const list = states.map(s => ({ ...s }));
+  const rows = states.filter(s => !s.other).map(s => ({ ...s }));
+  const other = { color: INDICATOR_OTHER, text: "", ...(states.find(s => s.other) || {}), other: true };
   const box = h("div", { class: "states" });
+  // the table lives inside the property's <label>: keep clicks on its free space from
+  // activating the first control of the label
+  box.addEventListener("click", e => { if (e.target === box || e.target.classList.contains("state-head")) e.preventDefault(); });
+  const send = () => onSet([...rows.map(x => ({ ...x })), { ...other }]);
+  const hint = h("div", { class: "states-hint" });
   const draw = () => {
     box.textContent = "";
-    list.forEach((s, i) => {
-      const v = h("input", { type: "number", value: String(s.value ?? i), title: "Value" });
-      const c = colorButton(s.color || "#8a949e", () => save(), { title: "Colour" });
-      const t = h("input", { type: "text", value: s.text || "", placeholder: "text", title: "Text" });
-      const save = () => { list[i] = { value: Number(v.value) || 0, color: c.dataset.value, text: t.value }; onSet(list.map(x => ({ ...x }))); };
-      v.addEventListener("change", save); t.addEventListener("change", save);
+    box.append(h("div", { class: "state-row state-head" }, h("span", { text: "Value" }), h("span", { text: "Colour" }), h("span", { text: "Text" }), h("span")));
+    rows.forEach((s, i) => {
+      const v = h("input", { type: "number", value: String(s.value), step: "any", title: "Tag value (unique)" });
+      const c = colorButton(s.color || INDICATOR_OFF, col => { rows[i].color = col; send(); }, { title: "Colour" });
+      const t = h("input", { type: "text", value: s.text || "", placeholder: "text", title: "Text shown on the indicator" });
+      v.addEventListener("change", () => {
+        const n = v.value.trim() === "" ? NaN : Number(v.value);
+        const dup = rows.some((r, j) => j !== i && Number(r.value) === n);
+        if (!Number.isFinite(n) || dup) {
+          hint.textContent = dup ? `Value ${n} is already used by another state.` : "The value must be a number.";
+          hint.classList.add("bad");
+          v.classList.add("bad");
+          v.value = String(s.value);
+          setTimeout(() => { v.classList.remove("bad"); hint.classList.remove("bad"); hint.textContent = NOTE; }, 2500);
+          return;
+        }
+        rows[i].value = n; send();
+      });
+      t.addEventListener("change", () => { rows[i].text = t.value; send(); });
       box.append(h("div", { class: "state-row" }, v, c, t,
-        h("button", { type: "button", text: "✕", title: "Remove this state", onclick: () => { list.splice(i, 1); onSet(list.map(x => ({ ...x }))); draw(); } })));
+        h("button", { type: "button", text: "✕", title: "Remove this state", onclick: e => { e.preventDefault(); rows.splice(i, 1); send(); draw(); } })));
     });
-    box.append(h("button", { type: "button", text: "+ state", onclick: () => {
-      const next = list.length ? Math.max(...list.map(s => Number(s.value) || 0)) + 1 : 0;
-      list.push({ value: next, color: ["#8a949e", "#2ecc40", "#f39c12", "#e74c3c", "#2f80ed"][list.length % 5], text: "" });
-      onSet(list.map(x => ({ ...x })));
+    const oc = colorButton(other.color, col => { other.color = col; send(); }, { title: "Colour for any value no row has" });
+    const ot = h("input", { type: "text", value: other.text || "", placeholder: "(the value)", title: "Text for any value no row has (empty: the value itself)" });
+    ot.addEventListener("change", () => { other.text = ot.value; send(); });
+    box.append(h("div", { class: "state-row state-other" }, h("span", { class: "other-label", text: "Other", title: "Any value no row has" }), oc, ot, h("span")));
+    box.append(h("button", { type: "button", text: "+ state", onclick: e => {
+      e.preventDefault();
+      const next = rows.length ? Math.max(...rows.map(s => Math.floor(Number(s.value) || 0))) + 1 : 0;
+      rows.push({ value: next, color: INDICATOR_STATE_COLORS[rows.length % INDICATOR_STATE_COLORS.length], text: "" });
+      send();
       draw();
     } }));
+    hint.textContent = NOTE;
+    box.append(hint);
   };
+  const NOTE = "A Boolean tag or value: false = 0, true = 1.";
   draw();
   return box;
 }
@@ -523,7 +552,7 @@ function refreshPropsInto(panel) {
     const t = tagInfo(o.bind?.value);
     let hint = null;
     if (o.bind?.value && !t) hint = "This tag is not defined (Tags tab: create it, or pick another).";
-    else if (t && t.type !== def.tagType && !t.system) hint = `The tag is ${t.type}; this widget is made for a ${def.tagType} tag.`;
+    else if (t && !tagTypesOf(def).includes(t.type) && !t.system) hint = `The tag is ${t.type}; this widget is made for a ${tagTypesOf(def).join(" or ")} tag.`;
     else if (t && !t.system) hint = `Value now: ${fmtTagValue(t)}`;
     panel.append(field("Tag", tagSelect(o, def), hint));
   }
@@ -833,7 +862,7 @@ let tagsFilter = "all", tagsText = "", tagsSelected = null, tagsStale = false;
 
 async function newTagDialog(type = "number", suggested = "") {
   const nameIn = h("input", { type: "text", value: suggested, spellcheck: "false" });
-  const typeSel = h("select", {}, ["number", "boolean", "text"].map(t => h("option", { value: t, text: t === "boolean" ? "boolean (true / false)" : t, selected: t === type })));
+  const typeSel = h("select", {}, ["number", "boolean", "text"].map(t => h("option", { value: t, text: t === "boolean" ? "boolean (true / false)" : t === "number" ? "number (false = 0, true = 1)" : t, selected: t === type })));
   const retain = h("input", { type: "checkbox", checked: true });
   const desc = h("input", { type: "text", value: "" });
   const content = h("div", { class: "form" }, field("Name", nameIn), field("Type", typeSel), field("Retain (keep the value in the project file)", retain), field("Description", desc));
@@ -981,7 +1010,7 @@ function drawTagRows() {
     lastGroup = group;
     const tr = h("tr", { class: t.name === tagsSelected ? "selected" : "", "data-tag": t.name });
     tr.addEventListener("click", () => { tagsSelected = t.name; for (const r of body.querySelectorAll("tr.selected")) r.classList.remove("selected"); tr.classList.add("selected"); });
-    const typeSel = h("select", { disabled: ro }, ["number", "boolean", "text"].map(x => h("option", { value: x, text: x, selected: x === t.type })));
+    const typeSel = h("select", { disabled: ro, title: "number: a program writing false / true stores 0 / 1" }, ["number", "boolean", "text"].map(x => h("option", { value: x, text: x, selected: x === t.type })));
     typeSel.addEventListener("change", async () => { const err = await tagOp("edit", { name: t.name, patch: { type: typeSel.value } }); if (err) alertMsg(err); });
     const val = h("input", { type: "text", value: fmtValue(S.values.get(t.name.toLowerCase())), "data-value": t.name.toLowerCase(), title: "Enter: sets the value (like the operator)" });
     val.addEventListener("keydown", async e => {

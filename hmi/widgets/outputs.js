@@ -1,5 +1,5 @@
 // Output widgets: Numeric display, Text display, Indicator, Fill bar
-import { registerWidget, fmtNumber, truthy, cssColor, ALIGN, div } from "./registry.js";
+import { registerWidget, fmtNumber, cssColor, ALIGN, div } from "./registry.js";
 
 // ---------------- Numeric display ----------------
 registerWidget({
@@ -57,19 +57,49 @@ registerWidget({
 });
 
 // ---------------- Indicator (LED, multi-state colour) ----------------
+// The states table is the only definition: rows { value, color, text } with unique numbers, plus one
+// { other: true, color, text } row for any value no row has (text "" = show the value).
+// A boolean (tag or value) is read as false = 0, true = 1.
+export const INDICATOR_OFF = "#8a949e", INDICATOR_ON = "#2ecc40", INDICATOR_OTHER = "#4a5160";
+export const INDICATOR_STATE_COLORS = [INDICATOR_OFF, INDICATOR_ON, "#fe8a18", "#ff0000", "#2f80ed", "#f2cd37", "#ac78ba", "#36aebf"];
+
+export function indicatorNumber(v) {
+  if (typeof v === "boolean") return v ? 1 : 0;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string") {
+    const s = v.trim().toLowerCase();
+    if (s === "true" || s === "on") return 1;
+    if (s === "false" || s === "off") return 0;
+    if (s !== "" && Number.isFinite(Number(s))) return Number(s);
+  }
+  return null;
+}
+
 registerWidget({
-  type: "indicator", label: "Indicator", base: "Led", tagType: "boolean", output: true,
+  type: "indicator", label: "Indicator", base: "Led", tagType: "number", tagTypes: ["number", "boolean"], output: true,
   size: { w: 48, h: 48 },
   props: [
     { key: "shape", label: "Shape", type: "enum", def: "round", basic: true, options: [["round", "Round"], ["square", "Square"]] },
-    { key: "colorOff", label: "Colour off", type: "color", def: "#8a949e", basic: true },
-    { key: "colorOn", label: "Colour on", type: "color", def: "#2ecc40", basic: true },
-    { key: "textOff", label: "Text off", type: "text", def: "" },
-    { key: "textOn", label: "Text on", type: "text", def: "" },
+    { key: "states", label: "States (tag value -> colour + text)", type: "states", basic: true,
+      def: [{ value: 0, color: INDICATOR_OFF, text: "" }, { value: 1, color: INDICATOR_ON, text: "" }, { other: true, color: INDICATOR_OTHER, text: "" }] },
     { key: "textColor", label: "Text colour", type: "color", def: "#ffffff" },
-    { key: "fontSize", label: "Font size", type: "number", def: 14, min: 6, max: 200 },
-    { key: "states", label: "States (a number tag: value -> colour + text; replaces off / on)", type: "states", def: [] }
+    { key: "fontSize", label: "Font size", type: "number", def: 14, min: 6, max: 200 }
   ],
+  // Indicators saved before 2026-12-18 had colorOff / colorOn / textOff / textOn, and a states list
+  // used only when it was not empty: they become the rows 0 / 1.
+  normalize(p, stored) {
+    // new format = the stored list has its "other" row (the user may have removed every value row)
+    if (Array.isArray(stored.states) && stored.states.some(s => s && s.other)) return p;
+    if (stored.states === undefined && !["colorOff", "colorOn", "textOff", "textOn"].some(k => stored[k] !== undefined)) return p;
+    let list = (Array.isArray(stored.states) ? stored.states : []).filter(s => s && !s.other).map(s => ({ ...s }));
+    if (!list.length) {
+      list = [{ value: 0, color: stored.colorOff ?? INDICATOR_OFF, text: stored.textOff ?? "" },
+              { value: 1, color: stored.colorOn ?? INDICATOR_ON, text: stored.textOn ?? "" }];
+    }
+    // old multi-state lists showed unmatched values in grey with the value as text
+    list.push({ other: true, color: stored.states?.length ? INDICATOR_OFF : INDICATOR_OTHER, text: "" });
+    return { ...p, states: list };
+  },
   create(ctx) {
     const p = ctx.p;
     const box = div("w hmi-indicator");
@@ -81,19 +111,13 @@ registerWidget({
     box.append(lamp);
     const show = () => {
       const v = ctx.value();
-      let color, text;
-      if (Array.isArray(p.states) && p.states.length) {
-        const n = typeof v === "boolean" ? (v ? 1 : 0) : Number(v);
-        const s = p.states.find(st => Number(st.value) === n);
-        color = s ? s.color : "#8a949e";
-        text = s ? (s.text ?? "") : (v === undefined ? "" : String(v));
-      } else {
-        const on = truthy(v);
-        color = on ? p.colorOn : p.colorOff;
-        text = on ? p.textOn : p.textOff;
-      }
-      lamp.style.background = color;
-      lamp.textContent = text || "";
+      const n = indicatorNumber(v);
+      const s = n === null ? null : p.states.find(st => !st.other && Number(st.value) === n);
+      const other = p.states.find(st => st.other) || { color: INDICATOR_OTHER, text: "" };
+      // no value yet (no tag, nothing written): the "0" row, or the other row
+      const row = s || (v === undefined ? (p.states.find(st => !st.other && Number(st.value) === 0) || other) : other);
+      lamp.style.background = row.color || INDICATOR_OTHER;
+      lamp.textContent = row === other && !other.text ? (v === undefined || v === null ? "" : String(v)) : (row.text || "");
     };
     show();
     return { el: box, update: show };

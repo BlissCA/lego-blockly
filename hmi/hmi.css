@@ -112,6 +112,12 @@ details.more summary { cursor: pointer; color: #2f5fa8; margin-bottom: 4px; }
 .states { display: flex; flex-direction: column; gap: 3px; }
 .state-row { display: grid; grid-template-columns: 52px 34px 1fr 24px; gap: 3px; }
 .state-row input { min-width: 0; font: inherit; }
+.state-row input.bad { border-color: #e74c3c; background: #fdecea; }
+.state-head span { font-size: 11px; color: #666; }
+.state-other .other-label { align-self: center; font-size: 12px; color: #444; font-style: italic; }
+.states > button { align-self: flex-start; }
+.states-hint { font-size: 11px; color: #666; }
+.states-hint.bad { color: #c0392b; }
 
 /* ---------------- tags tab ---------------- */
 #tagsPanel { position: absolute; inset: 0; z-index: 60; background: #fff; display: flex; flex-direction: column; }
