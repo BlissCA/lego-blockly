@@ -2,15 +2,21 @@
 // a HEX field (copy / paste), "Other..." = the browser's own picker (pipette...).
 // colorButton(value, onPick) returns the swatch button; onPick("#rrggbb") is called once per choice.
 
-// Common LEGO colours (Rebrickable / BrickLink RGB). Order = rows of the grid.
-// Avoid giving meaning to pairs that colour-blind people mix up: red / green of the same
-// lightness, light green / yellow, blue / purple, cyan / light grey.
+// Quick colours: 6 columns x 5 rows, one colour family per row (pure colours, the HMI's own
+// defaults, LEGO colours from Rebrickable / BrickLink). Avoid giving meaning to pairs that
+// colour-blind people mix up: red / green of the same lightness, light green / yellow,
+// blue / purple, cyan / light grey.
 export const LEGO_COLORS = [
-  ["White", "#FFFFFF"], ["Light grey", "#A0A5A9"], ["Dark grey", "#6C6E68"], ["Black", "#05131D"],
-  ["Red", "#C91A09"], ["Orange", "#FE8A18"], ["Yellow", "#F2CD37"], ["Tan", "#E4CD9E"],
-  ["Light green", "#BBE90B"], ["Green", "#237841"], ["Cyan", "#36AEBF"], ["Light blue", "#9FC3E9"],
-  ["Blue", "#0055BF"], ["Dark blue", "#0A3463"], ["Purple", "#81007B"], ["Violet", "#AC78BA"],
-  ["Pink", "#E4ADC8"], ["Magenta", "#923978"], ["Brown", "#582A12"], ["Dark red", "#720E0F"]
+  ["White", "#FFFFFF"], ["Screen background", "#F4F6F8"], ["Button off grey", "#E2E6EA"],
+  ["LEGO light grey", "#A0A5A9"], ["LEGO dark grey", "#6C6E68"], ["Black (text)", "#111111"],
+  ["Red", "#FF0000"], ["LEGO red", "#C91A09"], ["Dark red", "#9B1B1B"],
+  ["LEGO orange", "#FE8A18"], ["LEGO yellow", "#F2CD37"], ["Yellow", "#FFFF00"],
+  ["Green", "#00FF00"], ["Button on green", "#2ECC40"], ["LEGO lime", "#BBE90B"],
+  ["LEGO green", "#237841"], ["LEGO cyan", "#36AEBF"], ["LEGO dark turquoise", "#008F9B"],
+  ["LEGO light blue", "#9FC3E9"], ["Slider blue", "#2F80ED"], ["LEGO blue", "#0055BF"],
+  ["LEGO dark blue", "#0A3463"], ["LEGO violet", "#AC78BA"], ["LEGO purple", "#81007B"],
+  ["LEGO pink", "#E4ADC8"], ["LEGO magenta", "#923978"], ["LEGO tan", "#E4CD9E"],
+  ["LEGO light brown", "#AA7D55"], ["Brown", "#9A4618"], ["LEGO dark brown", "#582A12"]
 ];
 
 const RECENT_KEY = "hmiRecentColors", RECENT_MAX = 8;
