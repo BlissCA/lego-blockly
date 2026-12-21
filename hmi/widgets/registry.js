@@ -6,6 +6,7 @@
 //   tagType: "number" | "boolean" | "text" | null,         // null: no tag (Label, Rectangle, Image)
 //   tagTypes: ["number", "boolean"],                       // optional: other tag types accepted without a warning
 //   normalize(p, stored) -> p,                             // optional: fix up props (old saved forms)
+//   propChanged(obj, key, value),                          // optional: designer hook after a property edit (e.g. swap w / h)
 //   output: true,                                          // a display: dimmed when no program runs (screen option)
 //   size: { w, h },
 //   props: [{ key, label, type, def, basic, options, min, max, step, allowNone, allowEmpty }],
@@ -63,6 +64,12 @@ export function cssColor(c) {
 }
 
 export const ALIGN = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
+
+// propChanged hook of Slider / Scale: Horizontal <-> Vertical turns the object's box (width and height swap)
+export function turnWithOrientation(o, key, v) {
+  if (key !== "orientation") return;
+  if ((v === "v" && o.w > o.h) || (v !== "v" && o.h > o.w)) [o.w, o.h] = [o.h, o.w];
+}
 
 export function div(cls, style) {
   const e = document.createElement("div");

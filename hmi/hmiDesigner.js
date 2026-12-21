@@ -583,6 +583,7 @@ function refreshPropsInto(panel) {
     const p = propsOf(def, o);
     const set = key => v => {
       o.props = { ...(o.props || {}), [key]: v };
+      def.propChanged?.(o, key, v);
       renderObject(o);
       select(o.id);
       commit();

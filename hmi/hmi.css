@@ -66,8 +66,35 @@ button.danger { color: #b00020; }
 .hmi-slider input { flex: 1; min-width: 0; height: 100%; margin: 0; touch-action: none; }
 .hmi-slider.vertical { flex-direction: column; padding: 6px 0; }
 .hmi-slider.vertical input { writing-mode: vertical-lr; direction: rtl; width: 100%; height: auto; flex: 1; }
+/* drawn by hand (not accent-color) so the fill can be turned off; --c = colour, --pct = cursor position */
+/* --a / --b: fill start / end on the track; --mp: the "Fill from" mark (a 2 px line, through the track and past it) */
+.hmi-slider input { -webkit-appearance: none; appearance: none; background: transparent; --c: #2f80ed; --a: 0%; --b: 0%; --track: #c4c9ce; --mark: #6c6e68; --markimg: linear-gradient(transparent, transparent); }
+.hmi-slider.mark input { --markimg: linear-gradient(var(--mark), var(--mark)) var(--mp) 0 / 2px 100% no-repeat; background: linear-gradient(var(--mark), var(--mark)) var(--mp) center / 2px 20px no-repeat; }
+.hmi-slider.vertical.mark input { --markimg: linear-gradient(var(--mark), var(--mark)) 0 var(--mp) / 100% 2px no-repeat; background: linear-gradient(var(--mark), var(--mark)) center var(--mp) / 20px 2px no-repeat; }
+.hmi-slider input::-webkit-slider-runnable-track { block-size: 6px; border-radius: 3px; background: var(--markimg), linear-gradient(to right, var(--track) var(--a), var(--c) var(--a) var(--b), var(--track) var(--b)); }
+.hmi-slider.vertical input::-webkit-slider-runnable-track { background: var(--markimg), linear-gradient(to top, var(--track) var(--a), var(--c) var(--a) var(--b), var(--track) var(--b)); }
+.hmi-slider.nofill input::-webkit-slider-runnable-track { background: var(--markimg), var(--track); }
+.hmi-slider input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; inline-size: 20px; block-size: 20px; margin-block-start: -7px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.3), 0 1px 3px rgba(0,0,0,0.3); }
+.hmi-slider input:focus-visible { outline: none; }
+.hmi-slider input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(47,128,237,0.45); }
 .hmi-slider-value { min-width: 2.5em; text-align: right; font-variant-numeric: tabular-nums; }
 .hmi-slider.vertical .hmi-slider-value { text-align: center; }
+/* Scale: ticks and numbers placed in % along the length, --m in from each end (16 px = a Slider's thumb centre) */
+.hmi-scale { position: relative; --m: 16px; --maj: 12px; --min: 6px; line-height: 1; font-variant-numeric: tabular-nums; }
+.hmi-scale > div { position: absolute; }
+.hmi-scale .base { left: var(--m); right: var(--m); top: 0; border-top: 1px solid currentColor; }
+.hmi-scale .tick { top: 0; height: var(--min); border-left: 1px solid currentColor; margin-left: -0.5px; }
+.hmi-scale .tick.major { height: var(--maj); }
+.hmi-scale .num { top: calc(var(--maj) + 3px); transform: translateX(-50%); white-space: nowrap; }
+.hmi-scale.end .base, .hmi-scale.end .tick { top: auto; bottom: 0; }
+.hmi-scale.end .num { top: auto; bottom: calc(var(--maj) + 3px); }
+.hmi-scale.vertical .base { left: 0; right: auto; top: var(--m); bottom: var(--m); border-top: 0; border-left: 1px solid currentColor; }
+.hmi-scale.vertical .tick { left: 0; top: auto; height: 0; width: var(--min); border-left: 0; border-top: 1px solid currentColor; margin: 0 0 -0.5px 0; }
+.hmi-scale.vertical .tick.major { height: 0; width: var(--maj); }
+.hmi-scale.vertical .num { left: calc(var(--maj) + 4px); top: auto; transform: translateY(50%); }
+.hmi-scale.vertical.end .base { left: auto; right: 0; top: var(--m); bottom: var(--m); }
+.hmi-scale.vertical.end .tick { left: auto; right: 0; }
+.hmi-scale.vertical.end .num { left: auto; right: calc(var(--maj) + 4px); bottom: auto; }
 .hmi-numinput { display: flex; align-items: center; border: 1px solid #889; border-radius: 4px; padding: 0 6px; gap: 4px; }
 .hmi-numinput input { flex: 1; min-width: 0; height: 100%; border: none; background: transparent; font: inherit; color: inherit; outline: none; font-variant-numeric: tabular-nums; }
 .hmi-numinput:focus-within { outline: 2px solid #2f80ed; }

@@ -1,5 +1,5 @@
 // Input widgets: Button, Slider, Numeric input
-import { registerWidget, fmtNumber, truthy, cssColor, ALIGN, div } from "./registry.js";
+import { registerWidget, fmtNumber, truthy, cssColor, ALIGN, div, turnWithOrientation } from "./registry.js";
 
 // ---------------- Button ----------------
 registerWidget({
@@ -81,23 +81,44 @@ registerWidget({
     { key: "max", label: "Max", type: "number", def: 100, basic: true },
     { key: "step", label: "Step", type: "number", def: 1, basic: true, min: 0 },
     { key: "orientation", label: "Orientation", type: "enum", def: "h", options: [["h", "Horizontal"], ["v", "Vertical"]] },
+    { key: "fill", label: "Fill up to the cursor", type: "bool", def: true },
+    { key: "fillFrom", label: "Fill from (value)", type: "number", def: 0 },
+    { key: "fillMark", label: "Mark the Fill from point", type: "bool", def: true },
     { key: "showValue", label: "Show the value", type: "bool", def: true },
     { key: "decimals", label: "Decimals", type: "number", def: 0, min: 0, max: 6 },
     { key: "color", label: "Colour", type: "color", def: "#2f80ed" },
     { key: "fontSize", label: "Font size", type: "number", def: 16, min: 6, max: 200 },
     { key: "textColor", label: "Text colour", type: "color", def: "#111111" }
   ],
+  propChanged: turnWithOrientation,
   create(ctx) {
     const p = ctx.p;
     const vertical = p.orientation === "v";
-    const box = div("w hmi-slider" + (vertical ? " vertical" : ""));
+    const box = div("w hmi-slider" + (vertical ? " vertical" : "") + (p.fill === false ? " nofill" : ""));
     const input = document.createElement("input");
     input.type = "range";
     const lo = Number(p.min) || 0, hi = Number(p.max);
     input.min = String(lo);
     input.max = String(Number.isFinite(hi) && hi > lo ? hi : lo + 100);
     input.step = Number(p.step) > 0 ? String(p.step) : "any";
-    input.style.accentColor = p.color;
+    // no value yet: at 0 (a new tag's value), not Chrome's default (50 clamped: Max for -7 ... 7)
+    input.value = String(Math.max(Number(input.min), Math.min(Number(input.max), 0)));
+    input.style.setProperty("--c", p.color);
+    // fill between "Fill from" (0 by default; outside the range: the nearest end) and the cursor.
+    // A position on the track = the thumb's centre: 10 px (thumb radius) in from each end.
+    const min = Number(input.min), max = Number(input.max);
+    const frac = v => Math.max(0, Math.min(1, (v - min) / (max - min)));
+    const at = f => f <= 0 ? "0%" : f >= 1 ? "100%" : `calc(10px + ${f} * (100% - 20px))`;
+    const from = frac(Number(p.fillFrom) || 0);
+    if (p.fillMark !== false && from > 0 && from < 1) {
+      box.classList.add("mark");
+      input.style.setProperty("--mp", vertical ? `calc(100% - 9px - ${from} * (100% - 18px))` : `calc(9px + ${from} * (100% - 18px))`);   // in background-position, 100% = size - 2 px
+    }
+    const fillTo = () => {
+      const f = frac(Number(input.value));
+      input.style.setProperty("--a", at(Math.min(f, from)));
+      input.style.setProperty("--b", at(Math.max(f, from)));
+    };
     const txt = div("hmi-slider-value", { fontSize: p.fontSize + "px", color: p.textColor });
     box.append(input);
     if (p.showValue) box.append(txt);
@@ -106,6 +127,7 @@ registerWidget({
     const show = () => {
       const v = ctx.value();
       if (!dragging && v !== undefined) input.value = String(Number(v) || 0);
+      fillTo();
       txt.textContent = fmtNumber(dragging ? Number(input.value) : v, p.decimals);
     };
     const sendNow = () => { clearTimeout(sendTimer); sendTimer = null; lastSent = performance.now(); ctx.set(Number(input.value)); };
@@ -123,6 +145,7 @@ registerWidget({
     input.addEventListener("input", () => {
       if (!ctx.isRun()) return;
       txt.textContent = fmtNumber(Number(input.value), p.decimals);
+      fillTo();
       // about 20 values per second while dragging, the last one always
       const wait = 50 - (performance.now() - lastSent);
       if (wait <= 0) sendNow();

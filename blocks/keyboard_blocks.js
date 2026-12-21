@@ -109,6 +109,12 @@ window.KeyboardInput = (function () {
   window.addEventListener("blur", reset);
 
   return {
+    // Keys pressed in the HMI iframe (Run view), forwarded by hmiHost.js: { code, repeat, ctrlKey... }
+    feed(kind, k) {
+      if (kind === "down" && k && k.code) { down.add(k.code); if (!k.repeat) pressed.set(comboOfEvent(k), performance.now()); }
+      else if (kind === "up" && k && k.code) onKeyUp(k);
+      else if (kind === "reset") { down.clear(); pressed.clear(); }
+    },
     // true while the key (with exactly these modifiers) is held down
     isHeld(value) {
       const { mods, code } = keyParse(value);

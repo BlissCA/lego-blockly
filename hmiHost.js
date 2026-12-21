@@ -354,6 +354,7 @@ function onMessage(e) {
       if (m.key === "Escape") closeStatusOverlay();
       break;
     case "pointer": closeStatusOverlay(); break;
+    case "kbd": window.KeyboardInput?.feed(m.kind, m); break;   // keys pressed in the Run view -> Keyboard block
     case "log": window.logStatus?.(String(m.text ?? "")); break;
   }
 }

@@ -374,5 +374,17 @@ export function start() {
   }, { capture: true });
   document.addEventListener("pointerdown", () => post("pointer"), { capture: true });
 
+  // The Keyboard block listens in the main page: the iframe's keys never get there, so the Run view sends them.
+  // Not while typing in a field (same rule as the main page); a slider or a button keeps sending them.
+  const typing = t => t && (t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable ||
+    (t.tagName === "INPUT" && !["range", "checkbox", "radio", "button"].includes(t.type)));
+  const kbd = kind => e => {
+    if (!isRun() || typing(e.target)) return;
+    post("kbd", { kind, code: e.code, repeat: e.repeat, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, metaKey: e.metaKey });
+  };
+  document.addEventListener("keydown", kbd("down"), { capture: true });
+  document.addEventListener("keyup", e => { if (e.code) post("kbd", { kind: "up", code: e.code }); }, { capture: true });
+  window.addEventListener("blur", () => post("kbd", { kind: "reset" }));
+
   post("ready");
 }
