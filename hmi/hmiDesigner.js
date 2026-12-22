@@ -432,6 +432,14 @@ function propInput(def, d, obj, value, onSet) {
         } }),
         has ? h("button", { type: "button", text: "Remove", onclick: () => onSet(null) }) : null);
     }
+    case "objref": {   // another object of this page, of the types d.types (stored: its id)
+      const list = page().objects.filter(x => x !== obj && d.types.includes(x.type));
+      const s = h("select", {}, [h("option", { value: "", text: "(none)" }),
+        ...list.map(x => h("option", { value: x.id, text: `${x.name} (${getWidget(x.type)?.label || x.type})`, selected: x.id === value }))]);
+      if (value && !list.some(x => x.id === value)) s.append(h("option", { value, text: "(deleted object)", selected: true }));
+      s.addEventListener("change", () => onSet(s.value));
+      return s;
+    }
     case "states": return statesEditor(Array.isArray(value) ? value : [], onSet);
   }
   return h("span", { text: "?" });
@@ -583,18 +591,19 @@ function refreshPropsInto(panel) {
     const p = propsOf(def, o);
     const set = key => v => {
       o.props = { ...(o.props || {}), [key]: v };
-      def.propChanged?.(o, key, v);
+      def.propChanged?.(o, key, v, { objById, snap: n => { const g = grid(); return g ? Math.round(n / g) * g : Math.round(n); } });
       renderObject(o);
       select(o.id);
       commit();
     };
-    const basic = def.props.filter(d => d.basic), more = def.props.filter(d => !d.basic);
-    for (const d of basic) panel.append(field(d.label, propInput(def, d, o, p[d.key], set(d.key))));
+    const shown = def.props.filter(d => !d.hiddenWhen?.(p, { objById }));
+    const basic = shown.filter(d => d.basic), more = shown.filter(d => !d.basic);
+    for (const d of basic) panel.append(field(d.label, propInput(def, d, o, p[d.key], set(d.key)), d.hint));
     if (more.length) {
       const det = h("details", { class: "more" }, h("summary", { text: "More..." }));
       det.open = propsMoreOpen;
       det.addEventListener("toggle", () => { propsMoreOpen = det.open; });
-      for (const d of more) det.append(field(d.label, propInput(def, d, o, p[d.key], set(d.key))));
+      for (const d of more) det.append(field(d.label, propInput(def, d, o, p[d.key], set(d.key)), d.hint));
       panel.append(det);
     }
   }

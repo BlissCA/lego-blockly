@@ -135,6 +135,8 @@ registerWidget({
     { key: "direction", label: "Direction", type: "enum", def: "ltr", basic: true,
       options: [["ltr", "Left to right"], ["rtl", "Right to left"], ["btt", "Bottom to top"], ["ttb", "Top to bottom"]] },
     { key: "fillColor", label: "Fill colour", type: "color", def: "#2f80ed" },
+    { key: "fillFrom", label: "Fill from (value)", type: "number", def: 0 },
+    { key: "fillMark", label: "Mark the Fill from point", type: "bool", def: true },
     { key: "backColor", label: "Background", type: "color", def: "#e2e6ea" },
     { key: "showValue", label: "Show the value", type: "bool", def: true },
     { key: "decimals", label: "Decimals", type: "number", def: 0, min: 0, max: 6 },
@@ -147,20 +149,34 @@ registerWidget({
     const p = ctx.p;
     const box = div("w hmi-fill" + (p.border ? " bordered" : ""), { background: p.backColor });
     const fill = div("hmi-fill-bar", { background: p.fillColor });
-    const txt = div("hmi-fill-text", { fontSize: p.fontSize + "px", color: p.textColor });
-    const anchor = { ltr: { left: 0, top: 0, bottom: 0 }, rtl: { right: 0, top: 0, bottom: 0 },
-                     btt: { bottom: 0, left: 0, right: 0 }, ttb: { top: 0, left: 0, right: 0 } }[p.direction] || {};
-    for (const k in anchor) fill.style[k] = "0";
+    // halo in the background colour: the value stays readable over the Fill from mark (centred for -7 ... 7)
+    const txt = div("hmi-fill-text", { fontSize: p.fontSize + "px", color: p.textColor,
+      textShadow: `0 0 2px ${p.backColor}, 0 0 2px ${p.backColor}, 0 0 3px ${p.backColor}` });
+    // start edge of the direction, the edge the length is measured along, the two cross edges
+    const [startEdge, cross] = { ltr: ["left", ["top", "bottom"]], rtl: ["right", ["top", "bottom"]],
+      btt: ["bottom", ["left", "right"]], ttb: ["top", ["left", "right"]] }[p.direction] || ["left", ["top", "bottom"]];
+    const along = startEdge === "left" || startEdge === "right" ? "width" : "height";
+    for (const k of cross) fill.style[k] = "0";
     box.append(fill);
+    const lo = Number(p.min) || 0, hi = Number(p.max);
+    const span = Number.isFinite(hi) && hi !== lo ? hi - lo : 100;
+    const frac = v => Math.max(0, Math.min(1, (v - lo) / span));
+    // fill between "Fill from" (0; outside the range: the nearest end) and the value
+    const from = frac(Number(p.fillFrom) || 0);
+    if (p.fillMark !== false && from > 0 && from < 1) {
+      const mark = div("hmi-fill-mark");
+      for (const k of cross) mark.style[k] = "0";
+      mark.style[startEdge] = `calc(${(from * 100).toFixed(2)}% - 1px)`;
+      mark.style[along] = "2px";
+      box.append(mark);
+    }
     if (p.showValue) box.append(txt);
     const show = () => {
       const v = Number(ctx.value());
-      const lo = Number(p.min) || 0, hi = Number(p.max);
-      const span = Number.isFinite(hi) && hi !== lo ? hi - lo : 100;
-      const f = Number.isFinite(v) ? Math.max(0, Math.min(1, (v - lo) / span)) : 0;
-      const pct = (f * 100).toFixed(2) + "%";
-      if (p.direction === "btt" || p.direction === "ttb") { fill.style.height = pct; fill.style.width = ""; }
-      else { fill.style.width = pct; fill.style.height = ""; }
+      const f = Number.isFinite(v) ? frac(v) : from;
+      const a = Math.min(f, from), b = Math.max(f, from);
+      fill.style[startEdge] = (a * 100).toFixed(2) + "%";
+      fill.style[along] = ((b - a) * 100).toFixed(2) + "%";
       txt.textContent = fmtNumber(ctx.value(), p.decimals) + (p.units ? " " + p.units : "");
     };
     show();

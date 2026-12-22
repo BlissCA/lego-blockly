@@ -35,6 +35,8 @@ button.danger { color: #b00020; }
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 100000;
   background-image: radial-gradient(circle, rgba(0,0,0,0.22) 1px, transparent 1.2px);
   background-size: var(--grid) var(--grid);
+  /* each tile draws its dot in its centre: shift half a tile so the dots sit on the snap points (multiples of the grid) */
+  background-position: calc(var(--grid) / -2) calc(var(--grid) / -2);
 }
 
 .obj { position: absolute; box-sizing: border-box; }
@@ -110,6 +112,7 @@ button.danger { color: #b00020; }
 .hmi-lamp.round { border-radius: 50%; flex: 0 0 auto; }
 .hmi-fill { position: relative; overflow: hidden; }
 .hmi-fill-bar { position: absolute; }
+.hmi-fill-mark { position: absolute; background: #6c6e68; }
 .hmi-fill-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
 .hmi-rect { box-sizing: border-box; }
 .hmi-image { display: block; user-select: none; }

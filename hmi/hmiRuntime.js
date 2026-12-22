@@ -185,7 +185,12 @@ export function renderObject(obj) {
       release: () => { if (tag) post("release", { name: tag }); },
       action: a => { if (isRun()) post("action", { action: a }); },
       isRun,
-      asset: id => S.design.assets[id] || null
+      asset: id => S.design.assets[id] || null,
+      // another object of the page (a Scale lines up with a Slider / Fill bar): its data, props and element
+      peer: id => {
+        const i = id ? insts.get(String(id).toLowerCase()) : null;
+        return i && i.def ? { obj: i.obj, p: propsOf(i.def, i.obj), box: i.box } : null;
+      }
     };
     try {
       inst = def.create(ctx);
@@ -202,6 +207,7 @@ export function renderObject(obj) {
   const after = [...el.screen.children].find(c => Number(c.style.zIndex) > (obj.z || 0));
   el.screen.insertBefore(box, after || null);
   insts.set(key, { obj, def, inst, box, tagLo: tag ? tag.toLowerCase() : null });
+  queueRelayout();
   emit("objectRendered", { obj, box });
   return box;
 }
@@ -242,6 +248,17 @@ function applyValues(values) {
 
 // ---------------- view ----------------
 
+// Widgets that measure another object (Scale lined up with a Slider) redo it once the page is laid out
+let relayoutQueued = false;
+function queueRelayout() {
+  if (relayoutQueued) return;
+  relayoutQueued = true;
+  requestAnimationFrame(() => {
+    relayoutQueued = false;
+    for (const v of insts.values()) { try { v.inst?.relayout?.(); } catch (e) { console.error("HMI relayout", e); } }
+  });
+}
+
 export function currentView() {
   return screen()?.views?.[S.placement] || "100";
 }
@@ -262,6 +279,7 @@ export function layoutView() {
   // Fit: centred; Fit width / 100 %: from the top (scroll down for the rest)
   el.box.style.margin = view === "fit" ? (pad ? `${pad}px auto` : "auto") : (pad ? `${pad}px auto` : "0 auto");
   el.screen.style.transform = `scale(${s})`;
+  queueRelayout();
   emit("layout", s);
 }
 
