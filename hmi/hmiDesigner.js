@@ -216,6 +216,11 @@ async function renameObject(o, name, input) {
   if (name === o.id) return;
   const old = o.id;
   o.id = name;
+  // objects that point at it ("Line up with" of a Scale: the object's name is its id) follow
+  for (const x of allObjects()) {
+    const xd = getWidget(x.type);
+    for (const d of xd?.props || []) if (d.type === "objref" && String(x.props?.[d.key] || "").toLowerCase() === old.toLowerCase()) x.props = { ...x.props, [d.key]: name };
+  }
   sel = name;
   const b = objectElement(old);
   if (b) b.dataset.id = name;
@@ -435,7 +440,7 @@ function propInput(def, d, obj, value, onSet) {
     case "objref": {   // another object of this page, of the types d.types (stored: its id)
       const list = page().objects.filter(x => x !== obj && d.types.includes(x.type));
       const s = h("select", {}, [h("option", { value: "", text: "(none)" }),
-        ...list.map(x => h("option", { value: x.id, text: `${x.name} (${getWidget(x.type)?.label || x.type})`, selected: x.id === value }))]);
+        ...list.map(x => h("option", { value: x.id, text: `${x.id} (${getWidget(x.type)?.label || x.type})`, selected: x.id === value }))]);
       if (value && !list.some(x => x.id === value)) s.append(h("option", { value, text: "(deleted object)", selected: true }));
       s.addEventListener("change", () => onSet(s.value));
       return s;
