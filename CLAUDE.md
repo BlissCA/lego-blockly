@@ -63,3 +63,4 @@ Hardware is reached through Web Bluetooth / Web Serial / WebUSB / WebSocket. Cla
 - Messaging category (Between apps, MQTT): `docs/claude/messaging-mqtt.md`
 - Run / STOP / Run again, tasks: `docs/claude/run-stop-tasks.md`
 - HMI (operator screen; plan and decisions: `HMI_PLAN.md`): `docs/claude/hmi.md`
+- Gamepads (plan and decisions, phase 0 test page `gamepad-test.html`, `device/dualSenseProtocol.js`): `GAMEPAD_PLAN.md`

@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LEGO Blockly - Gamepad test</title>
+<link rel="icon" href="favicon.ico">
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 16px; color: #111; background: #f4f5f7; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 8px; }
+  section { background: #fff; border: 1px solid #cfd4da; border-radius: 8px; padding: 14px; margin-top: 14px; }
+  button { font: inherit; padding: 5px 12px; margin: 2px 4px 2px 0; cursor: pointer; }
+  button:disabled { cursor: default; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 0; border-top: 1px solid #eceff2; }
+  .row > b { width: 130px; }
+  .row > select:last-child { margin-left: auto; }
+  .muted { color: #555; }
+  pre { margin: 8px 0 0; padding: 10px; background: #f4f5f7; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+  #log { max-height: 260px; overflow: auto; }
+  .btns span { display: inline-block; padding: 1px 7px; margin: 2px; border: 1px solid #cfd4da; border-radius: 10px; font-size: 13px; color: #555; }
+  .btns span.on { background: #1a7f37; border-color: #1a7f37; color: #fff; }
+  input[type=number] { width: 58px; font: inherit; }
+</style>
+</head>
+<body>
+<h1>Gamepad test (phase 0)</h1>
+<div class="muted">Pair the gamepad in the Windows Bluetooth settings first. Exit Steam and DS4Windows if you have them.
+Close the other LEGO Blockly tabs.</div>
+
+<section>
+  <h2>What to do</h2>
+  <ol>
+    <li>Press a button on the gamepad: it appears in <b>1. Any gamepad</b>. Move everything, try its Rumble button.</li>
+    <li>Switch to another window <b>without covering this one</b> and move a stick for 5 s. Come back.</li>
+    <li>Minimize Chrome, move a stick for 5 s, restore it.</li>
+    <li>PS5 pad: <b>Connect DualSense</b>, then <b>Switch to full mode</b>. Look at part 1 again: does it still follow the pad?</li>
+    <li>Repeat steps 2 and 3, then try each output in part 3 and choose Yes / No at the end of its line.</li>
+    <li>Switch the pad off (hold PS about 10 s): the log shows how fast the loss is seen.</li>
+    <li>Switch it on again: does part 1 work without anything else? Then <b>Copy report</b>.</li>
+  </ol>
+  <button id="copyBtn">Copy report</button> <span id="copyMsg" class="muted"></span>
+</section>
+
+<section>
+  <h2>1. Any gamepad (Gamepad API)</h2>
+  <div id="gpList" class="muted">No gamepad yet: press one of its buttons.</div>
+</section>
+
+<section>
+  <h2>2. PS5 DualSense (WebHID)</h2>
+  <button id="hidConnect">Connect DualSense</button>
+  <button id="hidFull" disabled>Switch to full mode</button>
+  <button id="hidClose" disabled>Disconnect</button>
+  <pre id="hidInfo">Not connected.</pre>
+  <div id="hidButtons" class="btns"></div>
+  <pre id="hidLive" hidden></pre>
+</section>
+
+<section>
+  <h2>3. DualSense outputs</h2>
+  <div class="muted">Available in full mode (always on USB).</div>
+  <div id="outputs"></div>
+  <button id="allOff">Everything off</button>
+</section>
+
+<section>
+  <h2>Log</h2>
+  <pre id="log"></pre>
+</section>
+
+<script type="module">
+import * as DS from "./device/dualSenseProtocol.js";
+
+const $ = id => document.getElementById(id);
+const logLines = [];
+function log(msg) {
+  logLines.push(`${new Date().toTimeString().slice(0, 8)}  ${msg}`);
+  $("log").textContent = logLines.join("\n");
+  $("log").scrollTop = $("log").scrollHeight;
+}
+window.addEventListener("error", e => log(`Page error: ${e.message}`));
+window.addEventListener("unhandledrejection", e => log(`Page error: ${e.reason?.message || e.reason}`));
+
+// ================= Statistics while the page is focused / not focused / hidden =================
+const pageState = () => document.hidden ? "hidden (minimized or other tab)" : document.hasFocus() ? "focused" : "visible, not focused";
+let period = null;
+function newPeriod(state) {
+  period = { state, start: performance.now(), hidReports: 0, hidMoves: 0, hidMaxGap: 0, lastHid: null, gpMoves: 0 };
+}
+function checkPeriod() {
+  const state = pageState();
+  if (state === period.state) return;
+  const p = period, sec = (performance.now() - p.start) / 1000;
+  if (p.state !== "focused" && sec >= 1) {
+    let msg = `Page was ${p.state} for ${sec.toFixed(1)} s: Gamepad API saw ${p.gpMoves} changes`;
+    if (hid) msg += `; WebHID ${p.hidReports} reports, ${p.hidMoves} stick changes, longest silence ${Math.round(p.hidMaxGap)} ms`;
+    log(msg);
+  }
+  newPeriod(state);
+}
+newPeriod(pageState());
+for (const ev of ["focus", "blur"]) window.addEventListener(ev, () => setTimeout(checkPeriod, 0));
+document.addEventListener("visibilitychange", checkPeriod);
+
+// ================= 1. Gamepad API =================
+const BUTTON_NAMES = ["✕ / A", "○ / B", "□ / X", "△ / Y", "L1 / LB", "R1 / RB", "L2 / LT", "R2 / RT", "Create / View",
+  "Options / Menu", "L3", "R3", "↑", "↓", "←", "→", "PS / Xbox", "Touchpad"];
+const gpSeen = new Map();       // index -> { id, mapping, ..., last, rows }
+const seenButtons = {};         // pad id -> Set of button indexes pressed at least once
+
+function describePad(p) {
+  const v = p.vibrationActuator;
+  return `${p.id} | mapping "${p.mapping}" | ${p.buttons.length} buttons, ${p.axes.length} axes | rumble: ${v ? (v.effects ? [...v.effects].join(", ") : v.type || "yes") : "none"}`;
+}
+
+function gpRow(p) {
+  const box = document.createElement("div");
+  const title = document.createElement("div"), btns = document.createElement("div"), axes = document.createElement("pre");
+  title.textContent = `#${p.index}: ${describePad(p)}`;
+  btns.className = "btns";
+  const spans = p.buttons.map((_, i) => {
+    const s = document.createElement("span");
+    s.textContent = p.mapping === "standard" ? BUTTON_NAMES[i] || `button ${i}` : `button ${i}`;
+    btns.append(s);
+    return s;
+  });
+  const rumble = document.createElement("button");
+  rumble.textContent = "Rumble 0.5 s";
+  rumble.onclick = async () => {
+    const pad = navigator.getGamepads()[p.index];
+    if (!pad?.vibrationActuator) return log(`Gamepad API rumble: Chrome offers none for ${p.id}`);
+    try {
+      const r = await pad.vibrationActuator.playEffect("dual-rumble", { duration: 500, strongMagnitude: 1, weakMagnitude: 1 });
+      log(`Gamepad API rumble: ${r}`);
+    } catch (e) { log(`Gamepad API rumble failed: ${e.message}`); }
+  };
+  box.append(title, btns, axes, rumble);
+  return { box, spans, axes };
+}
+
+function pollGamepads() {
+  const pads = [...navigator.getGamepads()].filter(Boolean);
+  const present = new Set(pads.map(p => p.index));
+  for (const [i, g] of gpSeen) {
+    if (present.has(i)) continue;
+    log(`Gamepad API: gamepad ${i} is gone`);
+    g.rows.box.remove();
+    gpSeen.delete(i);
+  }
+  for (const p of pads) {
+    let g = gpSeen.get(p.index);
+    if (!g) {
+      log(`Gamepad API: ${describePad(p)}`);
+      if (!gpSeen.size) $("gpList").textContent = "";
+      g = { id: p.id, last: "", rows: gpRow(p) };
+      gpSeen.set(p.index, g);
+      $("gpList").append(g.rows.box);
+    }
+    const now = JSON.stringify([p.axes.map(a => a.toFixed(2)), p.buttons.map(b => b.value.toFixed(2))]);
+    if (now === g.last) continue;
+    if (g.last) period.gpMoves++;
+    g.last = now;
+    p.buttons.forEach((b, i) => {
+      g.rows.spans[i]?.classList.toggle("on", b.pressed);
+      if (b.pressed) (seenButtons[p.id] ||= new Set()).add(i);
+    });
+    g.rows.axes.textContent = `axes: ${p.axes.map(a => a.toFixed(2)).join("  ")}\nbutton 6 / 7 (analog triggers): ${(p.buttons[6]?.value ?? 0).toFixed(2)}  ${(p.buttons[7]?.value ?? 0).toFixed(2)}`;
+  }
+  if (!gpSeen.size && !$("gpList").textContent) $("gpList").textContent = "No gamepad: press one of its buttons.";
+}
+window.addEventListener("gamepadconnected", () => {});   // Chrome starts reading the pads when a page listens
+setInterval(pollGamepads, 20);   // a timer, not animation frames: it still runs (slowly) when the page is hidden
+
+// ================= 2. DualSense =================
+let hid = null;   // { device, bt, full, cal, info[], seq, reports, crcErrors, last, state, rate }
+
+const pickGamepadInterface = list => list.find(d => d.collections.some(c => c.usagePage === 1 && c.usage === 5)) || list[0];
+
+async function connectHid() {
+  if (!navigator.hid) return log("WebHID is not available: use Chrome or Edge, on https or localhost.");
+  const filters = DS.DUALSENSE_PRODUCT_IDS.map(productId => ({ vendorId: DS.SONY_VENDOR_ID, productId }));
+  try {
+    const allowed = (await navigator.hid.getDevices()).filter(d => d.vendorId === DS.SONY_VENDOR_ID && DS.DUALSENSE_PRODUCT_IDS.includes(d.productId));
+    let device = pickGamepadInterface(allowed);
+    log(device ? "DualSense already allowed: no picker" : "Opening Chrome's picker");
+    device ||= pickGamepadInterface(await navigator.hid.requestDevice({ filters }));
+    if (!device) return log("Nothing chosen in the picker");
+    if (!device.opened) await device.open();
+    const ids = kind => [...new Set(device.collections.flatMap(c => (c[kind] || []).map(r => r.reportId)))];
+    const bt = ids("inputReports").includes(0x31);
+    hid = { device, bt, full: false, cal: DS.parseCalibration(null), info: [], seq: 0, reports: 0, crcErrors: 0, last: null, state: null, rate: 0, rumbleV2: false, buttonsSeen: new Set() };
+    hid.info.push(`${device.productName} | ${bt ? "Bluetooth" : "USB"} | product 0x${device.productId.toString(16)}`);
+    log(`DualSense opened: ${hid.info[0]}; output reports ${ids("outputReports").map(i => "0x" + i.toString(16)).join(" ")}`);
+    device.addEventListener("inputreport", onReport);
+    $("hidLive").hidden = false;
+    updateHidUi();
+  } catch (e) { log(`DualSense connection failed: ${e.name}: ${e.message}`); }
+}
+
+function onReport(e) {
+  if (!hid || e.device !== hid.device) return;
+  const now = performance.now();
+  if (period.lastHid != null) period.hidMaxGap = Math.max(period.hidMaxGap, now - period.lastHid);
+  period.lastHid = now;
+  period.hidReports++;
+  hid.reports++;
+  hid.last = now;
+  const s = DS.decodeInput(e.reportId, new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength), hid.bt);
+  if (!s || s.crcError) {
+    if (s) hid.crcErrors++;
+    if (!hid.badLogged) {
+      hid.badLogged = true;
+      log(`DualSense: ${s ? "checksum error" : "unknown report"} 0x${e.reportId.toString(16)}, ${e.data.byteLength} bytes`);
+    }
+    return;
+  }
+  if (hid.state && ["lx", "ly", "rx", "ry"].some(k => Math.abs(s.sticks[k] - hid.state.sticks[k]) > 2)) period.hidMoves++;
+  if (s.full && !hid.full) {
+    hid.full = true;
+    log("DualSense: full reports are arriving (motion, touchpad, battery)");
+    updateHidUi();
+  }
+  hid.state = s;
+  for (const [k, on] of Object.entries(s.buttons)) if (on) hid.buttonsSeen.add(k);
+}
+
+async function switchToFull() {
+  const h = hid;
+  const read = async (id, name) => {
+    try { return DS.featureBytes(id, await h.device.receiveFeatureReport(id)); }
+    catch (e) { log(`Reading ${name} failed: ${e.message}`); return null; }
+  };
+  const cal = await read(DS.FEATURE_CALIBRATION, "calibration");
+  if (cal) { h.cal = DS.parseCalibration(cal); log(`Calibration read (${cal.length} bytes)`); }
+  const fw = await read(DS.FEATURE_FIRMWARE, "firmware information");
+  if (fw) {
+    const v = DS.parseUpdateVersion(fw);
+    h.rumbleV2 = v >= 0x0215;
+    h.info.push(`feature version ${v >> 8}.${v & 0xFF}`);
+  }
+  const pair = await read(DS.FEATURE_PAIRING, "Bluetooth address");
+  if (pair) h.info.push(`Bluetooth address readable (ends with ${DS.parseAddress(pair).slice(-5)})`);
+  if (hid !== h) return;
+  log(`DualSense: ${h.info.slice(1).join(", ")}`);
+  if (h.bt) send({ takeLeds: true });
+  updateHidUi();
+}
+
+async function closeHid() {
+  const h = hid;
+  if (!h) return;
+  await allOff();
+  forgetHid();
+  try { await h.device.close(); } catch (_) { /* already gone */ }
+  log("DualSense disconnected (the pad stays paired and on)");
+}
+
+function forgetHid() {
+  hid?.device.removeEventListener("inputreport", onReport);
+  hid = null;
+  pending = null;
+  $("hidLive").hidden = true;
+  $("hidButtons").textContent = "";
+  updateHidUi();
+}
+
+navigator.hid?.addEventListener("disconnect", e => {
+  if (e.device !== hid?.device) return;
+  log(`DualSense lost: Chrome says so ${hid.last == null ? "" : Math.round(performance.now() - hid.last) + " ms "}after its last report`);
+  lastHid = summaryHid();
+  forgetHid();
+});
+
+function updateHidUi() {
+  $("hidConnect").disabled = !!hid;
+  $("hidFull").disabled = !hid || hid.full && hid.info.length > 1;
+  $("hidClose").disabled = !hid;
+  const out = !!hid && hid.full;
+  for (const b of document.querySelectorAll("#outputs button, #allOff")) b.disabled = !out;
+}
+
+setInterval(() => { if (hid) { hid.rate = hid.reports - (hid.prev || 0); hid.prev = hid.reports; } }, 1000);
+
+// Silence detector: what the driver will use to put the sticks back to neutral
+setInterval(() => {
+  if (!hid || hid.last == null) return;
+  const silent = performance.now() - hid.last > 500;
+  if (silent && !hid.silent) log("DualSense: no report for 0.5 s");
+  if (!silent && hid.silent) log("DualSense: reports are back");
+  hid.silent = silent;
+}, 100);
+
+const HID_BUTTONS = ["up", "down", "left", "right", "triangle", "circle", "cross", "square", "l1", "r1", "l2", "r2", "l3", "r3", "create", "options", "ps", "touchpad", "mute"];
+function drawHid() {
+  requestAnimationFrame(drawHid);
+  if (!hid) { $("hidInfo").textContent = "Not connected."; return; }
+  const s = hid.state;
+  $("hidInfo").textContent = `${hid.info.join(" | ")}\nMode: ${s ? (s.full ? "full" : "simple (buttons, sticks, triggers only)") : "waiting for a report"} | ${hid.rate} reports/s | checksum errors: ${hid.crcErrors}`;
+  if (!s) return;
+  const box = $("hidButtons");
+  if (!box.children.length) for (const k of HID_BUTTONS) { const el = document.createElement("span"); el.textContent = k; box.append(el); }
+  HID_BUTTONS.forEach((k, i) => box.children[i].classList.toggle("on", s.buttons[k]));
+  const pct = v => String(Math.round((v - 127.5) / 1.275)).padStart(4);
+  const f = (a, n) => a.map(v => v.toFixed(n).padStart(8)).join(" ");
+  let t = `Left stick   X ${pct(s.sticks.lx)}  Y ${pct(255 - s.sticks.ly)}     Right stick  X ${pct(s.sticks.rx)}  Y ${pct(255 - s.sticks.ry)}   (right / up = +100)\n` +
+          `L2 ${Math.round(s.l2 / 2.55)} %   R2 ${Math.round(s.r2 / 2.55)} %`;
+  if (s.full) t += `\nAcceleration (g)      x y z ${f(hid.cal.accel(s.accel), 2)}   (at rest: about 1 g in total)` +
+    `\nRotation (degrees/s)  pitch yaw roll ${f(hid.cal.gyro(s.gyro), 1)}   (at rest: about 0)` +
+    `\nTouchpad  ${s.touch.map((p, i) => `finger ${i + 1}: ${p.active ? `${p.x}, ${p.y}` : "-"}`).join("   ")}` +
+    `\nBattery  ${s.battery.percent} % ${s.battery.state}`;
+  $("hidLive").textContent = t;
+}
+drawHid();
+
+// ---------------- Output: one report at a time, waiting changes are merged ----------------
+let pending = null, sending = null;   // sending: promise of the running loop (allOff waits for it before a disconnect)
+function send(change) {
+  if (!hid) return;
+  pending = { ...pending, ...change };
+  return sending ||= sendLoop();
+}
+async function sendLoop() {
+  await null;   // `sending` is set before the loop can end
+  try {
+    while (pending && hid) {
+      const o = pending;
+      pending = null;
+      const { reportId, data } = DS.wrapOutput(DS.buildOutput({ ...o, rumbleV2: hid.rumbleV2 }), hid.bt, hid.seq++);
+      await hid.device.sendReport(reportId, data);
+    }
+  } catch (e) { log(`Output failed: ${e.message}`); }
+  finally { sending = null; }
+}
+
+let rumbleTimer = null;
+function rumble(strong, weak, ms) {
+  clearTimeout(rumbleTimer);
+  send({ rumble: { strong, weak } });
+  if (ms) rumbleTimer = setTimeout(() => send({ rumble: { strong: 0, weak: 0 } }), ms);
+}
+
+function allOff() {
+  clearTimeout(rumbleTimer);
+  return hid?.full ? send({ rumble: { strong: 0, weak: 0 }, l2: DS.triggerEffect("off"), r2: DS.triggerEffect("off"), lightbar: [0, 0, 0], playerLeds: 0, muteLed: 0 }) : undefined;
+}
+
+const both = (kind, opt) => () => send({ l2: DS.triggerEffect(kind, opt), r2: DS.triggerEffect(kind, opt) });
+const light = (...c) => () => send({ lightbar: c });
+const OUTPUTS = [
+  ["Rumble strong", [["0.5 s", () => rumble(255, 0, 500)]]],
+  ["Rumble weak", [["0.5 s", () => rumble(0, 255, 500)]]],
+  ["Rumble 10 s", [["Start (does it last 10 s?)", () => rumble(120, 120, 10000)]]],
+  ["Lightbar", [["Red", light(255, 0, 0)], ["Green", light(0, 255, 0)], ["Blue", light(0, 0, 255)], ["Off", light(0, 0, 0)]]],
+  ["Player LEDs", [0, 1, 2, 3, 4, 5].map(n => [String(n), () => send({ playerLeds: DS.PLAYER_LEDS[n] })])],
+  ["Mute LED", [["On", () => send({ muteLed: 1 })], ["Blink", () => send({ muteLed: 2 })], ["Off", () => send({ muteLed: 0 })]]],
+  ["L2 / R2 resistance", [["Light", both("resistance", { start: 2, strength: 2 })], ["Strong", both("resistance", { start: 2, strength: 8 })], ["Off", both("off")]]],
+  ["L2 / R2 weapon", [["Click", both("weapon", { start: 3, end: 6, strength: 8 })], ["Off", both("off")]]],
+  ["L2 / R2 vibration", [["20 Hz (press halfway)", both("vibration", { start: 2, strength: 6, frequency: 20 })], ["Off", both("off")]]],
+  ["L2 only", [["Strong", () => send({ l2: DS.triggerEffect("resistance", { strength: 8 }), r2: DS.triggerEffect("off") })], ["Off", both("off")]]],
+];
+const answers = {};
+for (const [name, buttons] of OUTPUTS) {
+  const row = document.createElement("div");
+  row.className = "row";
+  const label = document.createElement("b");
+  label.textContent = name;
+  const group = document.createElement("span");
+  for (const [text, fn] of buttons) {
+    const b = document.createElement("button");
+    b.textContent = text;
+    b.onclick = fn;
+    group.append(b);
+  }
+  const sel = document.createElement("select");
+  sel.setAttribute("aria-label", `${name}: did it work?`);
+  for (const t of ["Worked?", "Yes", "No"]) sel.append(new Option(t));
+  sel.onchange = () => { answers[name] = sel.value === "Worked?" ? undefined : sel.value; };
+  row.append(label, group, sel);
+  $("outputs").append(row);
+}
+
+$("hidConnect").onclick = connectHid;
+$("hidFull").onclick = switchToFull;
+$("hidClose").onclick = closeHid;
+$("allOff").onclick = allOff;
+window.addEventListener("pagehide", allOff);
+updateHidUi();
+
+// ================= Report =================
+let lastHid = "";
+function summaryHid() {
+  if (!hid) return lastHid || "not connected";
+  return `${hid.info.join(" | ")}\nfull mode: ${hid.full}, ${hid.rate} reports/s, checksum errors: ${hid.crcErrors}\nbuttons seen: ${[...hid.buttonsSeen].join(" ") || "none"}\nlast values:\n${$("hidLive").textContent}`;
+}
+function report() {
+  return [
+    "=== LEGO Blockly gamepad test ===",
+    navigator.userAgent,
+    "", "--- Gamepad API ---",
+    ...[...navigator.getGamepads()].filter(Boolean).map(describePad),
+    ...Object.entries(seenButtons).map(([id, set]) => `buttons seen (${id}): ${[...set].sort((a, b) => a - b).join(" ")}`),
+    "", "--- DualSense (WebHID) ---", summaryHid(),
+    "", "--- Outputs ---",
+    ...OUTPUTS.map(([n]) => `${n}: ${answers[n] || "-"}`),
+    "", "--- Log ---", ...logLines,
+  ].join("\n");
+}
+$("copyBtn").onclick = async () => {
+  const text = report();
+  try { await navigator.clipboard.writeText(text); $("copyMsg").textContent = "Copied: paste it in the chat."; }
+  catch (_) { console.log(text); $("copyMsg").textContent = "Copy was refused: the report is in the console (F12)."; }
+};
+log(`Page ready. WebHID: ${navigator.hid ? "yes" : "NO"}, Gamepad API: ${navigator.getGamepads ? "yes" : "NO"}`);
+</script>
+</body>
+</html>
