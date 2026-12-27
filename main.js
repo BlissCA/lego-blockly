@@ -569,6 +569,7 @@ window.NamedTask = {
       } finally {
         state.running = false;
         state.sleeps.clear();
+        onTaskEnded();
       }
     })();
 
@@ -968,6 +969,66 @@ if (window.CrossTabCopyPaste && !window._crossTabCopyPaste) {
   }
 }
 
+// Delete a block far from the top-left: Blockly 12 gave the focus to the workspace's FIRST top block
+// (WorkspaceSvg.getRestoredFocusableNode when nothing keeps it) and scrolled it into view: the program jumped
+// to the top-left. Null = the workspace itself keeps the focus, the view stays. (With a previous node Blockly
+// already returns null: no change there.)
+window.workspace.getRestoredFocusableNode = () => null;
+
+// Ctrl+V: at the mouse pointer when it is over the program area (the plugin pasted next to the original
+// block and scrolled back there); else at the top-left of the visible area. The menu's Paste: unchanged.
+let lastPointer = null;
+document.addEventListener("pointermove", e => { lastPointer = { x: e.clientX, y: e.clientY }; }, { capture: true, passive: true });
+document.documentElement.addEventListener("pointerleave", () => { lastPointer = null; });
+
+function legoPastePoint(ws) {
+  const svg = ws.getParentSvg().getBoundingClientRect();
+  const abs = ws.getMetricsManager().getAbsoluteMetrics();   // the program area inside the svg (right of the toolbox)
+  const vw = ws.getMetricsManager().getViewMetrics(false);   // its size in pixels
+  const p = lastPointer;
+  if (p) {
+    const left = svg.left + abs.left, top = svg.top + abs.top;
+    const over = document.elementFromPoint(p.x, p.y);
+    const inArea = p.x >= left && p.x < left + vw.width && p.y >= top && p.y < top + vw.height;
+    if (inArea && over && !over.closest(".blocklyFlyout, .blocklyToolbox, .blocklyToolboxDiv, .blocklyZoom, .blocklyTrash, .blocklyScrollbarHandle")) {
+      return Blockly.utils.svgMath.screenToWsCoordinates(ws, new Blockly.utils.Coordinate(p.x, p.y));
+    }
+  }
+  const view = ws.getMetricsManager().getViewMetrics(true);   // workspace coordinates
+  return new Blockly.utils.Coordinate(view.left + 20, view.top + 20);
+}
+
+if (window._crossTabCopyPaste) {
+  const reg = Blockly.ShortcutRegistry.registry;
+  const orig = reg.getRegistry()[Blockly.ShortcutItems.names.PASTE];
+  if (orig && !orig.legoAtPointer) {
+    reg.unregister(orig.name);
+    reg.register({
+      ...orig,
+      legoAtPointer: true,
+      callback: (ws, e, shortcut, scope) => {
+        const target = ws.isFlyout ? ws.targetWorkspace : ws;
+        const data = window._crossTabCopyPaste.getCopyData();
+        // a context menu wrapping the shortcut gives a PointerEvent: the plugin pastes at the click point
+        if (e instanceof PointerEvent || !target || !data) return orig.callback(ws, e, shortcut, scope);
+        e.preventDefault();
+        try {
+          // "Copy all" into an empty workspace (another tab): the original positions, as before
+          const empty = !target.getTopBlocks(false).length && !target.getTopComments().length;
+          const at = data.paster === "lego-multi" && empty ? undefined : legoPastePoint(target);
+          return !!Blockly.clipboard.paste(data, target, at);
+        } catch (err) {
+          if (err instanceof TypeError) {
+            logStatus("Paste failed: the copied blocks contain a block type this page does not know.");
+            return true;
+          }
+          throw err;
+        }
+      }
+    });
+  }
+}
+
 // Free-floating workspace comments: right-click an empty spot > "Add Comment" (Blockly 11+ needs this call).
 // They are saved in the JSON file with the blocks.
 if (!Blockly.ContextMenuRegistry.registry.getItem("commentCreate")) {
@@ -978,7 +1039,8 @@ if (!Blockly.ContextMenuRegistry.registry.getItem("commentCreate")) {
 // "Copy all" (workspace menu) and "Copy stack" (block menu: the block and the blocks below it) put several
 // blocks / comments in the cross-tab clipboard. The plugin's Paste / Ctrl+V give them to Blockly.clipboard.paste(),
 // which calls the paster registered here for the "lego-multi" type. Pasted from the menu: at the click point;
-// with Ctrl+V: at the original positions in an empty workspace, else at the top-left of the visible area.
+// with Ctrl+V: at the original positions in an empty workspace, else at the mouse pointer (legoPastePoint:
+// over the program area) or the top-left of the visible area.
 // One Ctrl+Z undoes the whole paste.
 const LEGO_MULTI_PASTER = "lego-multi";
 
@@ -1135,6 +1197,22 @@ window.updateBlockDisplay = function(blockId, value) {
   block.setFieldValue(formatted, "DISPLAY_FIELD");
 };
 
+function tasksStillRunning() {
+  return Object.values(window.NamedTaskState || {}).some(s => s?.running);
+}
+
+// The main flow ended while tasks still run: the Run button stays green, "Program finished." when the last one ends
+let tasksOutliveProgram = false;
+function onTaskEnded() {
+  if (!tasksOutliveProgram || window.isProgramRunning || tasksStillRunning()) return;
+  tasksOutliveProgram = false;
+  if (window.stopRequested) return;   // STOP: its own messages, its own button reset
+  window.topicBus?.programEnded();   // nothing runs any more: topics / MQTT stop collecting
+  window.mqttClient?.programEnded();
+  document.getElementById("runBtn").classList.remove("running");
+  logStatus("Program finished.");
+}
+
 // stopped: ended by STOP ("Program stopped" is already in the Status panel)
 function onProgramFinished(stopped = false) {
   window.isProgramRunning = false;
@@ -1144,6 +1222,12 @@ function onProgramFinished(stopped = false) {
   window.mqttClient?.programEnded();   // MQTT: unsubscribe unless a task still runs
 
   const btn = document.getElementById("runBtn");
+  if (!stopped && tasksStillRunning()) {
+    tasksOutliveProgram = true;   // onTaskEnded() finishes it
+    logStatus("Program finished, tasks still running.");
+    return;
+  }
+  tasksOutliveProgram = false;
   btn.classList.remove("running");
 
   if (!stopped) logStatus("Program finished.");
@@ -1231,6 +1315,7 @@ document.getElementById("runBtn").onclick = async () => {
   }
 
   window.isProgramRunning = true;
+  tasksOutliveProgram = false;
 
   window.BlocklyButtonEvents = {};
 
@@ -1420,6 +1505,7 @@ document.getElementById("stopBtn").onclick = async () => {
   logStatus("Program stopped (devices remain connected).");
 
   window.isProgramRunning = false;
+  tasksOutliveProgram = false;
   const btn = document.getElementById("runBtn");
   btn.classList.remove("running");
 
