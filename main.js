@@ -50,6 +50,39 @@ let currentProjectFileHandle = null;
 let currentProjectFileHandleForStartIn = null;
 let isDirty = false;
 
+// The last project file saved or loaded, kept between sessions so the Save / Load pickers open in its
+// folder. A file handle cannot go in localStorage: Chrome keeps it in IndexedDB. Using it as startIn
+// needs no permission.
+function projectFolderDb() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open("lego-blockly-files", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("handles");
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function rememberProjectFolder(handle) {
+  currentProjectFileHandleForStartIn = handle;
+  try { (await projectFolderDb()).transaction("handles", "readwrite").objectStore("handles").put(handle, "lastProject"); }
+  catch (e) { console.warn("Could not remember the project folder:", e); }
+}
+(async () => {
+  try {
+    const r = (await projectFolderDb()).transaction("handles").objectStore("handles").get("lastProject");
+    r.onsuccess = () => { if (r.result && !currentProjectFileHandleForStartIn) currentProjectFileHandleForStartIn = r.result; };
+  } catch (e) { /* no IndexedDB: the pickers open in Downloads */ }
+})();
+// showOpenFilePicker / showSaveFilePicker in the folder of the last project file (else Downloads).
+// A remembered file that was moved or deleted: try again in Downloads.
+async function projectFilePicker(kind, options) {
+  const start = currentProjectFileHandleForStartIn || "downloads";
+  try { return await window[kind]({ ...options, startIn: start }); }
+  catch (e) {
+    if (e.name === "AbortError" || start === "downloads") throw e;
+    return window[kind]({ ...options, startIn: "downloads" });
+  }
+}
+
 // ---------------- GLOBAL EXECUTION CONTROL ----------------
 
 window.currentExecution = null;
@@ -1752,7 +1785,7 @@ document.getElementById("saveBtn").onclick = async () => {
 async function saveProjectAs() {
   const text = JSON.stringify(projectJson(), null, 2);
 
-  const handle = await window.showSaveFilePicker({
+  const handle = await projectFilePicker("showSaveFilePicker", {
   //  id: currentProjectName,
     suggestedName: currentProjectName + ".json",
     types: [
@@ -1760,12 +1793,11 @@ async function saveProjectAs() {
         description: "LEGO Project",
         accept: { "application/json": [".json"] }
       }
-    ],
-    startIn: currentProjectFileHandleForStartIn || "downloads"
+    ]
   });
 
   currentProjectFileHandle = handle;
-  currentProjectFileHandleForStartIn = handle; // Remember for next time
+  rememberProjectFolder(handle); // Remember for next time, also after a reload
   currentProjectName = handle.name.replace(/\.json$/, "");
 
   isDirty = false;
@@ -1807,15 +1839,14 @@ document.getElementById("loadBtn").onclick = async () => {
     if (!ok) return;
   }
 
-  const [handle] = await window.showOpenFilePicker({
+  const [handle] = await projectFilePicker("showOpenFilePicker", {
   //  id: currentProjectName,
     types: [
       {
         description: "LEGO Project",
         accept: { "application/json": [".json"] }
       }
-    ],
-    startIn: currentProjectFileHandleForStartIn || "downloads"
+    ]
   });
 
   const file = await handle.getFile();
@@ -1845,7 +1876,7 @@ document.getElementById("loadBtn").onclick = async () => {
   // Request write permission immediately after loading
   const perm = await currentProjectFileHandle.requestPermission({ mode: "read" });
 
-  currentProjectFileHandleForStartIn = handle; // Remember for next time
+  rememberProjectFolder(handle); // Remember for next time, also after a reload
   currentProjectName = handle.name.replace(/\.json$/, "");
 
   isDirty = false;

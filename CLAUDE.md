@@ -5,7 +5,7 @@ Hardware is reached through Web Bluetooth / Web Serial / WebUSB / WebSocket. Cla
 
 ## Layout
 - `index.html`: connect dropdown (`<option value="SPIKE">…`), run / stop buttons.
-- `main.js`: imports every driver and block file, the connect `switch` (`case "SPIKE": … connectLegoSpike3()`), run-program wrapper, STOP logic. Devices panel (rows, Connect / Disconnect, grey known devices): `docs/claude/reconnection.md`.
+- `main.js`: imports every driver and block file, the connect `switch` (`case "SPIKE": … connectLegoSpike3()`), run-program wrapper, STOP logic. Devices panel (rows, Connect / Disconnect, grey known devices): `docs/claude/reconnection.md`. Save / Load pickers open in the folder of the last project file, kept between sessions in IndexedDB (`lego-blockly-files`, `rememberProjectFolder`).
 - `device/deviceManager.js`: `DeviceManager` (names like `Prefix1`, `getDeviceByName`, `connectXxx()` per driver, wake lock).
 - `device/DeviceXxx.js`: one driver class per hardware family.
 - `blocks/lego_blocks.js`, `generators/lego_generators.js`, `toolbox/toolbox.js`: block definitions, JavaScript generators, toolbox.
