@@ -124,7 +124,7 @@ const BRAKE_HOLD  = 0x7E;
 const LPF2_DEBUG = {
   connect: true,   // logs during connect()
   traffic: false,  // logs for every notification/frame/message
-  motors: true,    // logs every motor frame sent + hub errors for motor commands (set false when everything works)
+  motors: false,    // logs every motor frame sent + hub errors for motor commands (set false when everything works)
 
   // Device discovery (prints copy/paste profiles to the console)
   autoRelearn: true, // re-learn a cached profile when the hub reports MORE modes than the cached entry has
