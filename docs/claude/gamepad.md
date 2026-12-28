@@ -17,8 +17,10 @@ Headless-tested (54 checks in the real app with simulated pads), not yet on a re
   the name. `info.id` = checksum of the Bluetooth address (project file), gives a known pad its name back.
   The pad stops a rumble by itself after 5-6 s (owner): repeated every 2 s.
 - Generic: Chrome does not remove a switched-off Bluetooth DualSense either, its last values stay. `gamepad.timestamp` = time
-  of its last report (raw input pads; XInput: time of the last poll): a pad seen sending while nothing changes
-  (`_streams`) and then silent = neutral (0.7 s), lost (2 s). Connect waits for a NEW press (a pad frozen by the full mode
+  of its last report (raw input pads; XInput: time of the last poll). `_learn`: 5 s of data with nothing moving (trembling
+  sticks allowed) and no pause = `_streams`: then silence = neutral (0.7 s), lost (2 s). A pause of 0.7 s that ends by itself
+  = `_canBeQuiet`: silence proves nothing, a Status line warns. The first rule wanted EXACTLY equal values: the owner's
+  pad never qualified, switched off it stayed connected and the motors ran on (2026-12-27). Connect waits for a NEW press (a pad frozen by the full mode
   may show a button down for ever). Window hidden: Chrome gives no data, everything reads 0.
 - Full mode freezes the Gamepad API for that pad until it is switched off and on (any output report switches it too):
   the DualSense driver refuses to connect while a `GenericGamepad` uses a PS5 pad.

@@ -135,8 +135,9 @@ function gpRow(p) {
       log(`Gamepad API rumble: ${r}`);
     } catch (e) { log(`Gamepad API rumble failed: ${e.message}`); }
   };
-  box.append(title, btns, axes, rumble);
-  return { box, spans, axes };
+  const rate = document.createElement("div");
+  box.append(title, btns, rate, axes, rumble);
+  return { box, spans, axes, rate };
 }
 
 function pollGamepads() {
@@ -157,6 +158,16 @@ function pollGamepads() {
       gpSeen.set(p.index, g);
       $("gpList").append(g.rows.box);
     }
+    // Time between reports: can a switched-off pad be recognised by its silence?
+    const t = performance.now();
+    if (p.timestamp !== g.stamp) {
+      if (g.quiet) log(`Gamepad API: data is back after ${((t - g.stampAt) / 1000).toFixed(1)} s`);
+      g.stamp = p.timestamp; g.stampAt = t; g.quiet = false; g.reports = (g.reports || 0) + 1;
+    } else if (!g.quiet && !document.hidden && t - g.stampAt > 500) {
+      g.quiet = true;
+      log(`Gamepad API: no data for 0.5 s (axes ${p.axes.map(a => a.toFixed(2)).join(" ")})`);
+    }
+    if (!g.rateAt || t - g.rateAt > 1000) { g.rate = g.reports || 0; g.reports = 0; g.rateAt = t; g.rows.rate.textContent = `Data: ${g.quiet ? "SILENT" : `${g.rate} updates/s (50 at most)`}`; }
     const now = JSON.stringify([p.axes.map(a => a.toFixed(2)), p.buttons.map(b => b.value.toFixed(2))]);
     if (now === g.last) continue;
     if (g.last) period.gpMoves++;

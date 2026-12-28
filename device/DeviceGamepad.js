@@ -13,6 +13,7 @@ const POLL_MS = 10;
 const CONNECT_WAIT_MS = 15000;
 const SILENT_MS = 700;     // a pad that sends all the time went quiet: sticks to neutral
 const LOST_MS = 2000;      // ... and is reported as lost
+const LEARN_MS = 5000;     // data without a real pause for this long, nothing moving: the pad sends all the time
 const RESUME_MS = 200;     // window shown again: time for Chrome to read the pad afresh
 
 const isDualSenseId = id => /054c.*0(ce6|df2)/i.test(id || "");
@@ -44,8 +45,11 @@ export class GenericGamepad extends GamepadBase {
 
     this._stamp = null;
     this._seenAt = performance.now();
-    this._idleReports = 0;
+    this._quietPolls = 0;
+    this._restMs = 0;
+    this._longest = 0;
     this._streams = false;
+    this._canBeQuiet = false;
     this._resumeAt = 0;
     this._onVisible = () => this._visibilityChanged();
     document.addEventListener("visibilitychange", this._onVisible);
@@ -100,11 +104,10 @@ export class GenericGamepad extends GamepadBase {
 
     // Chrome does not say that a Bluetooth PlayStation pad was switched off: its last values stay for ever. The time of
     // its last report tells it, for the pads that send all the time even when nothing moves (learned here).
-    const values = p.axes.join() + p.buttons.map(b => b.value).join();
     if (p.timestamp !== this._stamp) {
-      if (this._stamp !== null && values === this._values && ++this._idleReports >= 50) this._streams = true;
+      if (this._stamp !== null) this._learn(p, now - this._seenAt);
       this._stamp = p.timestamp;
-      this._values = values;
+      this._last = p;
       this._seenAt = now;
       this._quietPolls = 0;
     } else {
@@ -120,6 +123,28 @@ export class GenericGamepad extends GamepadBase {
     STANDARD_BUTTONS.forEach((b, i) => { buttons[b] = !!p.buttons[i]?.pressed; });
     const [lx = 0, ly = 0, rx = 0, ry = 0] = p.axes;
     this._setInputs(buttons, { lx, ly: -ly, rx, ry: -ry }, { l2: p.buttons[6]?.value || 0, r2: p.buttons[7]?.value || 0 });
+  }
+
+  /** A report arrived gap ms after the one before: does this pad send all the time? */
+  _learn(p, gap) {
+    if (this._canBeQuiet) return;
+    if (this._quietPolls > 30) {   // a real pause (polls counted: not a blocked page), and it came back
+      this._longest = Math.max(this._longest, gap);
+      if (gap < SILENT_MS) return;
+      this._canBeQuiet = true;
+      this._streams = false;
+      window.logStatus?.(`${this.name}: this gamepad is silent when nothing moves, so the app cannot see it being ` +
+        "switched off: motors would keep running. Press STOP before you switch it off.");
+      return;
+    }
+    // At rest = no button change and only the trembling of the sticks
+    const old = this._last;
+    const rest = p.axes.every((a, i) => Math.abs(a - old.axes[i]) < 0.04) && p.buttons.every((b, i) => b.pressed === old.buttons[i].pressed);
+    if (!rest || this._streams) return;
+    this._restMs += Math.min(gap, 200);
+    if (this._restMs < LEARN_MS) return;
+    this._streams = true;
+    this._log(`sends all the time (longest pause ${Math.round(this._longest)} ms): a switch-off will be seen`);
   }
 
   _isStale() {
