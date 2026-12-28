@@ -43,6 +43,11 @@ export class GenericGamepad extends GamepadBase {
     this.status = "Connected";
     this._log(`connected: ${pad.id}, mapping "${pad.mapping}", ${pad.buttons.length} buttons, ${pad.axes.length} axes`);
 
+    if (isDualSenseId(this.id)) {
+      window.logStatus?.(`${this.name}: PS5 gamepad. In this mode the app cannot see it being switched off: motors would ` +
+        "keep running. Press STOP first, or connect it as \"PS5 DualSense\" (it is detected there).");
+    }
+
     this._stamp = null;
     this._seenAt = performance.now();
     this._quietPolls = 0;
@@ -133,7 +138,7 @@ export class GenericGamepad extends GamepadBase {
       if (gap < SILENT_MS) return;
       this._canBeQuiet = true;
       this._streams = false;
-      window.logStatus?.(`${this.name}: this gamepad is silent when nothing moves, so the app cannot see it being ` +
+      if (!isDualSenseId(this.id)) window.logStatus?.(`${this.name}: this gamepad is silent when nothing moves, so the app cannot see it being ` +
         "switched off: motors would keep running. Press STOP before you switch it off.");
       return;
     }

@@ -1,7 +1,8 @@
 # LEGO Blockly gamepads: plan
 
 Status: design agreed with the owner on 2026-12-27; phase 0 (test page) tried by the owner the same day on a CFI-ZCT1W
-over Bluetooth (results: section 7); phase 1 built the same day, headless-tested, not yet tried on a real gamepad.
+over Bluetooth (results: section 7); phase 1 built the same day: owner OK with "PS5 DualSense";
+"Gamepad (any)" cannot see that a Bluetooth PS5 pad was switched off (Chrome gives no sign, the app warns).
 Implementation notes: `docs/claude/gamepad.md`.
 
 ## 1. Two drivers, one set of blocks

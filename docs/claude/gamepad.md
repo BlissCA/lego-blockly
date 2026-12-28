@@ -1,7 +1,8 @@
 # Gamepads
 
 Plan, owner's decisions, phase 0 results: `GAMEPAD_PLAN.md`. Phase 1 (2026-12-27): both drivers, common blocks, rumble.
-Headless-tested (54 checks in the real app with simulated pads), not yet on a real gamepad.
+Headless-tested in the real app with simulated pads; owner OK on a real DualSense with the "PS5 DualSense" entry (stick to motor,
+STOP, loss, reconnect, rumble, button modes). Xbox and other pads: not tested on hardware.
 
 - `device/gamepadCommon.js` `GamepadBase`: everything the blocks call (`button`, `stick`, `trigger`, `waitButton`,
   `rumble`, `setDeadZone`, `setResponse`, `stopGamepad`). A driver calls `_setInputs(buttons, axes, triggers)` and implements
@@ -19,8 +20,11 @@ Headless-tested (54 checks in the real app with simulated pads), not yet on a re
 - Generic: Chrome does not remove a switched-off Bluetooth DualSense either, its last values stay. `gamepad.timestamp` = time
   of its last report (raw input pads; XInput: time of the last poll). `_learn`: 5 s of data with nothing moving (trembling
   sticks allowed) and no pause = `_streams`: then silence = neutral (0.7 s), lost (2 s). A pause of 0.7 s that ends by itself
-  = `_canBeQuiet`: silence proves nothing, a Status line warns. The first rule wanted EXACTLY equal values: the owner's
-  pad never qualified, switched off it stayed connected and the motors ran on (2026-12-27). Connect waits for a NEW press (a pad frozen by the full mode
+  = `_canBeQuiet`: silence proves nothing, a Status line warns. The owner's DualSense (Bluetooth, simple mode) IS such a pad
+  (2026-12-27): switched off, it stays connected and the motors run on. Not solvable with the Gamepad API: a warning at
+  connect points to the "PS5 DualSense" entry, where the loss is detected (owner OK).
+  Measured with the test page (owner, same day): pauses up to 2.5 s at rest and up to 4.3 s with a stick held at the end
+  (-1.00). So a "stick held but no data" stop was rejected: short enough to be useful, it would stop a motor while driving. Connect waits for a NEW press (a pad frozen by the full mode
   may show a button down for ever). Window hidden: Chrome gives no data, everything reads 0.
 - Full mode freezes the Gamepad API for that pad until it is switched off and on (any output report switches it too):
   the DualSense driver refuses to connect while a `GenericGamepad` uses a PS5 pad.
