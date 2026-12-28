@@ -32,14 +32,14 @@ STOP, loss, reconnect, rumble, button modes). Xbox and other pads: not tested on
   changes, everything again after a failed report or when the pad restarts within 2 s (not after a loss: new driver object).
   Trigger effects are released by STOP, device loss, a new Run, connect and Disconnect, NOT at the normal end of a program
   (tasks may still run; like the motors). Lights stay until changed or Disconnect.
-- Phase 3, motion (headless-tested, signs and shake threshold not yet checked on a real pad): `device/gamepadMotion.js`
+- Phase 3, motion (headless-tested, owner OK on a real pad): `device/gamepadMotion.js`
   `GamepadMotion`, fed at each full report with the pad's own clock (`time`, 1/3 microsecond), pure and testable.
   Axes as in SDL: x right, y up, z to the player, gyro counter-clockwise; the blocks use forward / right positive (sign change).
   Tilt = "up" vector: gyro + gravity (0.5 s), zero = a rotation, so a steep comfortable position works both ways.
   Heading = turn around the true vertical, unlimited. Gyro error measured when the pad lies still for 1 s. Silence: tilt 0,
   heading kept. Run resets the tilt zero and the heading.
   Limit: with the pad leaning back a lot, rolling it around its own long axis shows less left / right tilt (gravity hardly
-  changes). A toolbox category can hold blocks and a sub-category (Motion > Advanced).
+  changes).
 - Output blocks call `_turn(shouldStop)` first: pause for the page (a loop with only a light block froze the page), and a STOP
   that came while an input was being read ends the program before the effect is sent.
 - Full mode freezes the Gamepad API for that pad until it is switched off and on (any output report switches it too):

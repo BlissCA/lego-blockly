@@ -466,11 +466,8 @@ const toolbox = {
             { "kind": "block", "type": "dualsense_shaken" },
             { "kind": "block", "type": "dualsense_heading" },
             { "kind": "block", "type": "dualsense_heading_reset" },
-            { "kind": "category", "name": "Advanced", "colour": "210", "contents": [
-                { "kind": "block", "type": "dualsense_turning_speed" },
-                { "kind": "block", "type": "dualsense_acceleration" }
-              ]
-            }
+            { "kind": "block", "type": "dualsense_turning_speed" },
+            { "kind": "block", "type": "dualsense_acceleration" }
           ]
         },
         { "kind": "category", "name": "Output", "colour": "210", "contents": [
