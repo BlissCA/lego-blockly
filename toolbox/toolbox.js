@@ -460,6 +460,19 @@ const toolbox = {
             { "kind": "block", "type": "dualsense_touch_position" }
           ]
         },
+        { "kind": "category", "name": "Motion", "colour": "210", "contents": [
+            { "kind": "block", "type": "dualsense_tilt" },
+            { "kind": "block", "type": "dualsense_tilt_zero" },
+            { "kind": "block", "type": "dualsense_shaken" },
+            { "kind": "block", "type": "dualsense_heading" },
+            { "kind": "block", "type": "dualsense_heading_reset" },
+            { "kind": "category", "name": "Advanced", "colour": "210", "contents": [
+                { "kind": "block", "type": "dualsense_turning_speed" },
+                { "kind": "block", "type": "dualsense_acceleration" }
+              ]
+            }
+          ]
+        },
         { "kind": "category", "name": "Output", "colour": "210", "contents": [
             { "kind": "block", "type": "gamepad_rumble", "inputs": { "STRONG": { "shadow": { "type": "math_number", "fields": { "NUM": 50 } } }, "WEAK": { "shadow": { "type": "math_number", "fields": { "NUM": 50 } } }, "MS": { "shadow": { "type": "math_number", "fields": { "NUM": 300 } } } } },
             { "kind": "block", "type": "gamepad_rumble_stop" },

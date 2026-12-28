@@ -59,3 +59,17 @@ effect("dualsense_trigger_resistance", "resistance", [["start", "START", "0"], [
 effect("dualsense_trigger_weapon", "weapon", [["start", "START", "30"], ["end", "END", "60"], ["strength", "STRENGTH", "0"]]);
 effect("dualsense_trigger_vibration", "vibration", [["start", "START", "0"], ["strength", "STRENGTH", "0"], ["frequency", "HZ", "20"]]);
 effect("dualsense_trigger_off", "off", []);
+
+// Motion
+const motion = (name, method) => {
+  javascriptGenerator.forBlock[name] = b =>
+    [`(await ${pad(b)}.${method}(${b.getField("AXIS") ? field(b, "AXIS") + ", " : ""}shouldStop))`, javascriptGenerator.ORDER_ATOMIC];
+};
+motion("dualsense_tilt", "tilt");
+motion("dualsense_heading", "heading");
+motion("dualsense_turning_speed", "turningSpeed");
+motion("dualsense_acceleration", "acceleration");
+javascriptGenerator.forBlock["dualsense_shaken"] = b =>
+  [`((await ${pad(b)}.shaken(shouldStop)) === true)`, javascriptGenerator.ORDER_ATOMIC];
+statement("dualsense_tilt_zero", () => "tiltZero(shouldStop)");
+statement("dualsense_heading_reset", () => "resetHeading(shouldStop)");

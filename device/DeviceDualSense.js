@@ -5,6 +5,7 @@
 
 import * as DS from "./dualSenseProtocol.js";
 import { GamepadBase } from "./gamepadCommon.js";
+import { GamepadMotion } from "./gamepadMotion.js";
 import { GenericGamepad, isDualSenseId } from "./DeviceGamepad.js";
 
 const SILENT_MS = 500;   // longest silence seen on a working link: 47 ms
@@ -38,6 +39,7 @@ export class DualSense extends GamepadBase {
     this.reports = 0;
     this.touch = null;         // two fingers, or null: no data
     this.battery = null;
+    this.motion = new GamepadMotion();
     this._pending = null;
     this._sending = null;
     this._sendFailed = false;
@@ -138,6 +140,7 @@ export class DualSense extends GamepadBase {
     this.lastInput = s;
     this.touch = s.touch || null;
     if (s.battery) this.battery = s.battery;
+    if (s.full && this.calibration) this.motion.add(this.calibration.gyro(s.gyro), this.calibration.accel(s.accel), s.time);
     const c = v => (v - 127.5) / 127.5;
     this._setInputs(s.buttons, { lx: c(s.sticks.lx), ly: -c(s.sticks.ly), rx: c(s.sticks.rx), ry: -c(s.sticks.ry) },
                     { l2: s.l2 / 255, r2: s.r2 / 255 });
@@ -146,6 +149,7 @@ export class DualSense extends GamepadBase {
   _neutral() {
     super._neutral();
     this.touch = null;
+    this.motion.silent();
   }
 
   _isStale() {
@@ -181,6 +185,48 @@ export class DualSense extends GamepadBase {
   async batteryLevel(shouldStop) {
     await this._fresh(shouldStop);
     return this.battery?.percent ?? 0;
+  }
+
+  // ------------------------------------------------------------
+  // Blocks: motion (gamepadMotion.js). Forward and right are positive.
+  // ------------------------------------------------------------
+  /** axis: "forward" or "right", degrees */
+  async tilt(axis, shouldStop) {
+    await this._fresh(shouldStop);
+    return Math.round(this.motion.tilt()[axis]) || 0;   // no -0
+  }
+
+  async tiltZero(shouldStop) {
+    await this._fresh(shouldStop);
+    this.motion.setZero();
+  }
+
+  async shaken(shouldStop) {
+    await this._fresh(shouldStop);
+    return this.motion.shaken();
+  }
+
+  /** Degrees turned to the right since the reset; goes on past 360 */
+  async heading(shouldStop) {
+    await this._fresh(shouldStop);
+    return Math.round(this.motion.heading) || 0;
+  }
+
+  async resetHeading(shouldStop) {
+    await this._fresh(shouldStop);
+    this.motion.resetHeading();
+  }
+
+  /** axis: "turn", "forward" or "right", degrees/s */
+  async turningSpeed(axis, shouldStop) {
+    await this._fresh(shouldStop);
+    return Math.round(this.motion.speed()[axis]) || 0;
+  }
+
+  /** axis: "right", "up" or "forward", in g */
+  async acceleration(axis, shouldStop) {
+    await this._fresh(shouldStop);
+    return Math.round(this.motion.acceleration()[axis] * 100) / 100 || 0;
   }
 
   // ------------------------------------------------------------
@@ -221,6 +267,8 @@ export class DualSense extends GamepadBase {
   onProgramStart() {
     super.onProgramStart();
     this._triggersOff();
+    this.motion.resetZero();
+    this.motion.resetHeading();
   }
 
   /** Sends only what changes: a loop repeats its light and trigger blocks all the time */

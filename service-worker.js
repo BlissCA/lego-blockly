@@ -59,6 +59,7 @@ const ASSETS = [
   "./device/DeviceCCubesESP32BLE.js",
   "./device/DeviceESP32io.js",
   "./device/gamepadCommon.js",
+  "./device/gamepadMotion.js",
   "./device/DeviceGamepad.js",
   "./device/DeviceDualSense.js",
   "./device/dualSenseProtocol.js",

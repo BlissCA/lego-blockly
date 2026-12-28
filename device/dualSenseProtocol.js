@@ -57,7 +57,7 @@ const s16 = (d, o) => ((d[o] | (d[o + 1] << 8)) << 16) >> 16;
 
 /**
  * Decodes one input report. Returns null (unknown report), { crcError: true }, or
- * { full, sticks (raw 0...255, y down), l2, r2 (0...255), buttons, and in full mode gyro / accel (raw), touch, battery }.
+ * { full, sticks (raw 0...255, y down), l2, r2 (0...255), buttons, and in full mode gyro / accel (raw), time, touch, battery }.
  */
 export function decodeInput(reportId, data, isBluetooth) {
   if (isBluetooth && reportId === 0x01) {   // simple Bluetooth report: what the pad sends before full mode
@@ -85,6 +85,7 @@ export function decodeInput(reportId, data, isBluetooth) {
     buttons: decodeButtons(d[7], d[8], d[9]),
     gyro: [s16(d, 15), s16(d, 17), s16(d, 19)],     // pitch, yaw, roll
     accel: [s16(d, 21), s16(d, 23), s16(d, 25)],    // x, y, z
+    time: (d[27] | (d[28] << 8) | (d[29] << 16) | (d[30] << 24)) >>> 0,   // the pad's clock, 3 counts per microsecond
     touch: [touchPoint(d, 32), touchPoint(d, 36)],
     battery: {
       percent: state === 2 ? 100 : Math.min(100, (d[52] & 0x0F) * 10 + 5),

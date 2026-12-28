@@ -50,6 +50,10 @@ const dualSenseStatement = (type, message0, args, tooltip) => ({
   type, message0, "args0": [dualSenseDevice, ...args], "inputsInline": true,
   "previousStatement": null, "nextStatement": null, "colour": GAMEPAD_COLOUR, tooltip
 });
+const dualSenseReporter = (type, message0, args, output, tooltip) => ({
+  type, message0, "args0": [dualSenseDevice, ...args], output, "colour": GAMEPAD_COLOUR, "tooltip": tooltip + DUALSENSE_ONLY
+});
+const axisField = options => ({ "type": "field_dropdown", "name": "AXIS", options });
 const gamepadButton = () => ({ "type": "field_dropdown", "name": "BUTTON", "options": GAMEPAD_BUTTONS });
 
 Blockly.defineBlocksWithJsonArray([
@@ -213,5 +217,29 @@ Blockly.defineBlocksWithJsonArray([
     "The trigger vibrates under the finger once it is pressed beyond this point. Frequency: 1 to 255 Hz." + TRIGGER_ENDS),
   dualSenseStatement("dualsense_trigger_off", "%1 trigger %2 effect off",
     [dualSenseTrigger],
-    "The trigger moves freely again." + DUALSENSE_ONLY)
+    "The trigger moves freely again." + DUALSENSE_ONLY),
+
+  // Motion
+  dualSenseReporter("dualsense_tilt", "%1 tilt %2",
+    [axisField([["forward / back", "forward"], ["left / right", "right"]])], "Number",
+    "How much the gamepad leans, in degrees: -90 to 90, 0 when flat. Forward and right are positive.\n" +
+    "It can go straight into a motor speed."),
+  dualSenseStatement("dualsense_tilt_zero", "%1 set current position as tilt zero", [],
+    "The way you hold the gamepad now becomes tilt 0. Back to flat at each Run." + DUALSENSE_ONLY),
+  dualSenseReporter("dualsense_shaken", "%1 is shaken", [], "Boolean",
+    "True while you shake the gamepad (3 quick strokes), until half a second after."),
+  dualSenseReporter("dualsense_heading", "%1 heading", [], "Number",
+    "How far the gamepad was turned since the last reset, in degrees, like a steering wheel lying flat.\n" +
+    "Right is positive; it goes on past 360. 0 at each Run.\n" +
+    "It drifts slowly: leave the gamepad still on a table for 2 seconds to reduce this."),
+  dualSenseStatement("dualsense_heading_reset", "%1 reset heading", [],
+    "The direction of the gamepad now becomes heading 0." + DUALSENSE_ONLY),
+  dualSenseReporter("dualsense_turning_speed", "%1 gamepad turning speed %2",
+    [axisField([["turn left / right", "turn"], ["lean forward / back", "forward"], ["lean left / right", "right"]])], "Number",
+    "How fast you are turning the gamepad in your hands, in degrees per second. 0 when it is still.\n" +
+    "Forward and right are positive. Useful for quick flicks."),
+  dualSenseReporter("dualsense_acceleration", "%1 acceleration %2 (g)",
+    [axisField([["left / right", "right"], ["up / down", "up"], ["forward / back", "forward"]])], "Number",
+    "Along the gamepad's own directions, in g. Gravity is included: flat and still gives 1 for up / down.\n" +
+    "Right, up and forward are positive.")
 ]);
