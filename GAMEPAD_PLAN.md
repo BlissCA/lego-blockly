@@ -2,7 +2,7 @@
 
 Status: design agreed with the owner on 2026-12-27; phase 0 (test page) tried by the owner the same day on a CFI-ZCT1W
 over Bluetooth (results: section 7); phase 1 built the same day: owner OK with "PS5 DualSense";
-"Gamepad (any)" cannot see that a Bluetooth PS5 pad was switched off (Chrome gives no sign, the app warns).
+"Gamepad (any)" cannot see that a Bluetooth PS5 pad was switched off (Chrome gives no sign, the app warns). Phase 2 built the same day: tested with a simulated pad, not yet on a real one.
 Implementation notes: `docs/claude/gamepad.md`.
 
 ## 1. Two drivers, one set of blocks
@@ -40,7 +40,7 @@ Windows driver: not promised. PS4 motion / lightbar could come later as a second
 
 Tilt is stable; heading (yaw) drifts (no compass): offer rotation speed and "reset heading" only.
 
-A DualSense-only block on another pad does nothing and logs once per Run.
+The DualSense-only blocks list only the pads connected as "PS5 DualSense".
 
 Button labels (by position: Xbox X is not the PlayStation cross, Nintendo swaps A / B and X / Y):
 `↑ D-pad up`, `↓ D-pad down`, `← D-pad left`, `→ D-pad right`, `△ / Y (top)`, `○ / B (right)`, `✕ / A (bottom)`,

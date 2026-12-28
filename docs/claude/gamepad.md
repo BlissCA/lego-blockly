@@ -26,6 +26,14 @@ STOP, loss, reconnect, rumble, button modes). Xbox and other pads: not tested on
   Measured with the test page (owner, same day): pauses up to 2.5 s at rest and up to 4.3 s with a stick held at the end
   (-1.00). So a "stick held but no data" stop was rejected: short enough to be useful, it would stop a motor while driving. Connect waits for a NEW press (a pad frozen by the full mode
   may show a button down for ever). Window hidden: Chrome gives no data, everything reads 0.
+- Phase 2 (2026-12-27; headless-tested, not yet by the owner on a real pad): `dualsense_*` blocks, dropdown `getDualSenseDropdown`.
+  Percent in the blocks -> 10 travel zones and 8 strengths (`zone`, `force` in the driver). Touch position is like a stick
+  (-100 ... 100, up positive, 0 without a finger). `_setOutputs` remembers lights / trigger effects in `_outputs`: sends only
+  changes, everything again after a failed report or when the pad restarts within 2 s (not after a loss: new driver object).
+  Trigger effects are released by STOP, device loss, a new Run, connect and Disconnect, NOT at the normal end of a program
+  (tasks may still run; like the motors). Lights stay until changed or Disconnect.
+- Output blocks call `_turn(shouldStop)` first: pause for the page (a loop with only a light block froze the page), and a STOP
+  that came while an input was being read ends the program before the effect is sent.
 - Full mode freezes the Gamepad API for that pad until it is switched off and on (any output report switches it too):
   the DualSense driver refuses to connect while a `GenericGamepad` uses a PS5 pad.
 - Blocks in `blocks/gamepad_blocks.js` / `generators/gamepad_generators.js`: `gamepadOf(name)` = device, stand-in, or a clear error.

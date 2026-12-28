@@ -455,17 +455,28 @@ const toolbox = {
             { "kind": "block", "type": "gamepad_button", "fields": { "BUTTON": "cross" } },
             { "kind": "block", "type": "gamepad_stick" },
             { "kind": "block", "type": "gamepad_trigger", "fields": { "TRIGGER": "r2" } },
-            { "kind": "block", "type": "gamepad_wait_button", "fields": { "BUTTON": "cross" } }
+            { "kind": "block", "type": "gamepad_wait_button", "fields": { "BUTTON": "cross" } },
+            { "kind": "block", "type": "dualsense_touching" },
+            { "kind": "block", "type": "dualsense_touch_position" }
           ]
         },
         { "kind": "category", "name": "Output", "colour": "210", "contents": [
             { "kind": "block", "type": "gamepad_rumble", "inputs": { "STRONG": { "shadow": { "type": "math_number", "fields": { "NUM": 50 } } }, "WEAK": { "shadow": { "type": "math_number", "fields": { "NUM": 50 } } }, "MS": { "shadow": { "type": "math_number", "fields": { "NUM": 300 } } } } },
-            { "kind": "block", "type": "gamepad_rumble_stop" }
+            { "kind": "block", "type": "gamepad_rumble_stop" },
+            { "kind": "block", "type": "dualsense_lightbar" },
+            { "kind": "block", "type": "dualsense_lightbar_rgb", "inputs": { "R": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } }, "G": { "shadow": { "type": "math_number", "fields": { "NUM": 0 } } }, "B": { "shadow": { "type": "math_number", "fields": { "NUM": 255 } } } } },
+            { "kind": "block", "type": "dualsense_player_leds", "inputs": { "COUNT": { "shadow": { "type": "math_number", "fields": { "NUM": 1 } } } } },
+            { "kind": "block", "type": "dualsense_mute_led" },
+            { "kind": "block", "type": "dualsense_trigger_resistance", "fields": { "TRIGGER": "r2" }, "inputs": { "START": { "shadow": { "type": "math_number", "fields": { "NUM": 20 } } }, "STRENGTH": { "shadow": { "type": "math_number", "fields": { "NUM": 60 } } } } },
+            { "kind": "block", "type": "dualsense_trigger_weapon", "fields": { "TRIGGER": "r2" }, "inputs": { "START": { "shadow": { "type": "math_number", "fields": { "NUM": 30 } } }, "END": { "shadow": { "type": "math_number", "fields": { "NUM": 60 } } }, "STRENGTH": { "shadow": { "type": "math_number", "fields": { "NUM": 100 } } } } },
+            { "kind": "block", "type": "dualsense_trigger_vibration", "fields": { "TRIGGER": "r2" }, "inputs": { "START": { "shadow": { "type": "math_number", "fields": { "NUM": 10 } } }, "STRENGTH": { "shadow": { "type": "math_number", "fields": { "NUM": 60 } } }, "HZ": { "shadow": { "type": "math_number", "fields": { "NUM": 20 } } } } },
+            { "kind": "block", "type": "dualsense_trigger_off", "fields": { "TRIGGER": "both" } }
           ]
         },
         { "kind": "category", "name": "Misc", "colour": "210", "contents": [
             { "kind": "block", "type": "gamepad_deadzone", "inputs": { "PERCENT": { "shadow": { "type": "math_number", "fields": { "NUM": 8 } } } } },
-            { "kind": "block", "type": "gamepad_response" }
+            { "kind": "block", "type": "gamepad_response" },
+            { "kind": "block", "type": "dualsense_battery" }
           ]
         }
       ]

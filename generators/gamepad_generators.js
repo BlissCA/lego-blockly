@@ -29,7 +29,33 @@ javascriptGenerator.forBlock["gamepad_trigger"] = block =>
   [`(await ${pad(block)}.trigger(${field(block, "TRIGGER")}, shouldStop))`, javascriptGenerator.ORDER_ATOMIC];
 
 statement("gamepad_wait_button", b => `waitButton(${field(b, "BUTTON")}, ${field(b, "MODE")}, shouldStop)`);
-statement("gamepad_rumble", b => `rumble(${number(b, "STRONG", "0")}, ${number(b, "WEAK", "0")}, ${number(b, "MS", "0")})`);
-statement("gamepad_rumble_stop", () => "rumble(0, 0, 0)");
+statement("gamepad_rumble", b => `rumble(${number(b, "STRONG", "0")}, ${number(b, "WEAK", "0")}, ${number(b, "MS", "0")}, shouldStop)`);
+statement("gamepad_rumble_stop", () => "rumble(0, 0, 0, shouldStop)");
 statement("gamepad_deadzone", b => `setDeadZone(${number(b, "PERCENT", "8")})`);
 statement("gamepad_response", b => `setResponse(${field(b, "RESPONSE")})`);
+
+// ---------------- PS5 DualSense only (device/DeviceDualSense.js) ----------------
+// shouldStop again after the inputs are read: a STOP meanwhile must not leave an effect on a trigger
+javascriptGenerator.forBlock["dualsense_touching"] = block =>
+  [`((await ${pad(block)}.touching(${Number(block.getFieldValue("FINGER"))}, shouldStop)) === true)`, javascriptGenerator.ORDER_ATOMIC];
+
+javascriptGenerator.forBlock["dualsense_touch_position"] = block =>
+  [`(await ${pad(block)}.touchPosition(${Number(block.getFieldValue("FINGER"))}, ${field(block, "AXIS")}, shouldStop))`, javascriptGenerator.ORDER_ATOMIC];
+
+javascriptGenerator.forBlock["dualsense_battery"] = block =>
+  [`(await ${pad(block)}.batteryLevel(shouldStop))`, javascriptGenerator.ORDER_ATOMIC];
+
+statement("dualsense_lightbar", b => {
+  const rgb = parseInt((b.getFieldValue("COLOR") || "#000000").slice(1), 16) || 0;
+  return `lightbar(${rgb >> 16}, ${(rgb >> 8) & 255}, ${rgb & 255}, shouldStop)`;
+});
+statement("dualsense_lightbar_rgb", b => `lightbar(${number(b, "R", "0")}, ${number(b, "G", "0")}, ${number(b, "B", "0")}, shouldStop)`);
+statement("dualsense_player_leds", b => `playerLeds(${number(b, "COUNT", "0")}, shouldStop)`);
+statement("dualsense_mute_led", b => `muteLed(${Number(b.getFieldValue("MODE"))}, shouldStop)`);
+
+const effect = (name, kind, values) => statement(name, b =>
+  `triggerEffect(${field(b, "TRIGGER")}, "${kind}", { ${values.map(([key, input, fallback]) => `${key}: ${number(b, input, fallback)}`).join(", ")} }, shouldStop)`);
+effect("dualsense_trigger_resistance", "resistance", [["start", "START", "0"], ["strength", "STRENGTH", "0"]]);
+effect("dualsense_trigger_weapon", "weapon", [["start", "START", "30"], ["end", "END", "60"], ["strength", "STRENGTH", "0"]]);
+effect("dualsense_trigger_vibration", "vibration", [["start", "START", "0"], ["strength", "STRENGTH", "0"], ["frequency", "HZ", "20"]]);
+effect("dualsense_trigger_off", "off", []);

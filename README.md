@@ -40,7 +40,7 @@ You must know the MAC address of each Cubes.  There is a blockly block to help y
 - **ESP32io**.  Generic IO plateform using ESP32 and Bluetooth Low Energy (BLE) to add Non Lego Sensors and Motors (Using H-Bridges) etc.
 - **Gamepads** (Bluetooth or USB), to drive your models. Pair the gamepad in Windows first, then choose in the connect list:
 	- **Gamepad (any)**: Xbox, PlayStation, Switch Pro etc. Press a button on the gamepad when asked. It stops responding while the window is minimized. With a PS5 gamepad (and maybe others), Lego Blockly cannot see that it was switched off, and motors keep running: press Stop first.
-	- **PS5 DualSense**: recommended for this gamepad. It also gives rumble and the Mute button, works while the window is minimized, and stops the program if the gamepad is switched off. To use the same gamepad as "Gamepad (any)" afterwards, switch it off and on.
+	- **PS5 DualSense**: recommended for this gamepad. It also gives rumble, the Mute button, the touchpad, the battery level, the lights (light bar, player LEDs, Mute LED) and effects on the L2 / R2 triggers (resistance, click, vibration), works while the window is minimized, and stops the program if the gamepad is switched off. To use the same gamepad as "Gamepad (any)" afterwards, switch it off and on.
 	- Exit Steam and DS4Windows completely: they can take, hide or duplicate the gamepad.
 
 

@@ -79,12 +79,17 @@ export class GamepadBase {
   // A loop made only of gamepad and motor blocks may never let the page read the gamepad: give it time.
   // shouldStop (the program's or the task's, it throws): a motor block checks it BEFORE it reads its speed here, so
   // a STOP during the pause must end the program now, or that speed reaches the motor after the stop.
-  async _fresh(shouldStop) {
+  // The output blocks need it too: a loop with only a light block would freeze the page.
+  async _turn(shouldStop) {
     if (performance.now() - this._lastTurn > 15) {
       await pageBreath(4);
       this._lastTurn = performance.now();
     }
     shouldStop?.();
+  }
+
+  async _fresh(shouldStop) {
+    await this._turn(shouldStop);
     if (this._isStale()) this._neutral();
   }
 
@@ -168,7 +173,8 @@ export class GamepadBase {
   // ------------------------------------------------------------
   // Blocks: rumble. Starts it and returns at once, the program goes on.
   // ------------------------------------------------------------
-  rumble(strong, weak, ms) {
+  async rumble(strong, weak, ms, shouldStop) {
+    if (shouldStop) await this._turn(shouldStop);   // from a block; the driver's own calls act at once
     const level = v => Math.min(100, Math.max(0, Number(v) || 0)) / 100;
     const s = level(strong), w = level(weak), duration = Math.max(0, Number(ms) || 0);
     this._clearRumbleTimers();
