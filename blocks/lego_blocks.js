@@ -766,6 +766,7 @@ function deviceOptions(field, list, emptyLabel) {
   }
   return opts.length ? opts : [[emptyLabel, 'NONE']];
 }
+window.deviceOptions = deviceOptions;   // gamepad_blocks.js
 
 // Blockly checks a new dropdown value against options it built (and cached) when the block was created,
 // before the value was known. For device dropdowns, rebuild them with the wanted value first.

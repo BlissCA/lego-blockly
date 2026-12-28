@@ -17,6 +17,8 @@ import { LegoPFIR } from './DeviceLegoPFIR.js';
 import { LegoPFIRrcx } from './DeviceLegoPFIRrcx.js';
 import { CCubesESP32BLE } from './DeviceCCubesESP32BLE.js';
 import { ESP32io } from './DeviceESP32io.js';
+import { GenericGamepad } from './DeviceGamepad.js';
+import { DualSense } from './DeviceDualSense.js';
 
 // -------------------------
 // Screen Wake Lock Support
@@ -81,7 +83,8 @@ setInterval(() => {
 // without its picker; the others open their usual picker (with the saved name kept).
 const DRIVER_CLASSES = {
   LegoInterfaceA, LegoInterfaceA_v2, LegoInterfaceA_ws, LegoInterfaceB, LegoRcx, LegoNxt, LegoWeDo1,
-  LegoWeDo2, LegoVLL, LegoLPF2, LegoSpike3, LegoToyPad, SBrick, LegoPFIR, LegoPFIRrcx, CCubesESP32BLE, ESP32io
+  LegoWeDo2, LegoVLL, LegoLPF2, LegoSpike3, LegoToyPad, SBrick, LegoPFIR, LegoPFIRrcx, CCubesESP32BLE, ESP32io,
+  GenericGamepad, DualSense
 };
 
 /** Resolves true when the Bluetooth device advertises within ms (it is on and in range), false if not.
@@ -790,6 +793,29 @@ export class DeviceManager {
   }
 
   // -------------------------
+  // Connect a gamepad: any (Gamepad API) / PS5 DualSense (WebHID)
+  // -------------------------
+  connectGamepad() { return this._connectPad(new GenericGamepad(this._takeWantedName(), this)); }
+  connectDualSense() { return this._connectPad(new DualSense(this._takeWantedName(), this)); }
+
+  async _connectPad(dev) {
+    try {
+      await dev.connect(this.connectContext?.connect);   // { hidDevice } when reconnecting a saved DualSense
+      this._addDevice(dev);
+      dev.showNumber?.();   // after _addDevice: a known pad gets its saved name there
+      return dev;
+    } catch (err) {
+      console.warn("Gamepad connection failed:", err);
+      this.lastConnectError = err;
+      // Connect button: say why (a reconnection from the Devices panel says it itself)
+      if (err?.name !== "NotFoundError" && !this.connectContext?.name) window.logStatus?.(`Gamepad: ${err?.message || err}`);
+      await dev.disconnect();
+      this._freeName(dev.name);
+      return null;
+    }
+  }
+
+  // -------------------------
   // Reconnection (Devices panel: greyed-out devices, Connect, Connect all, saved with the project)
   // -------------------------
 
@@ -1060,11 +1086,14 @@ export class DeviceManager {
     if (dev.name) {
       window.logStatus?.(`Lost device ${dev.name}`);
 
-      if (window.currentExecution) {
+      // A program runs: its main flow, or only its tasks
+      let stop = false;
+      if (window.currentExecution || Object.values(window.NamedTaskState || {}).some(s => s?.running)) {
         if (this.isOptional(dev.name)) {
           window.logStatus?.(`${dev.name} lost, program continues (optional device)`);
           this._absentLogged.add(dev.name);   // already said
         } else {
+          stop = !window.stopRequested;   // not when STOP, or another loss, is already doing it
           window.stopRequested = true;
           window.logStatus?.("Program stopped due to device loss.");
         }
@@ -1077,6 +1106,9 @@ export class DeviceManager {
       if (lost) lost.message = "connection lost";
       
       window.refreshDevicesPanel?.();
+
+      // Same as the STOP button: the motors of the other devices must not keep running
+      if (stop) window.stopProgramAndDevices?.();
     }
   }
 

@@ -1,7 +1,8 @@
 # LEGO Blockly gamepads: plan
 
-Status: design agreed with the owner on 2026-12-27; phase 0 (test page `gamepad-test.html`) built the same day,
-not yet tried on a real gamepad. No driver, block or toolbox change yet.
+Status: design agreed with the owner on 2026-12-27; phase 0 (test page) tried by the owner the same day on a CFI-ZCT1W
+over Bluetooth (results: section 7); phase 1 built the same day, headless-tested, not yet tried on a real gamepad.
+Implementation notes: `docs/claude/gamepad.md`.
 
 ## 1. Two drivers, one set of blocks
 
@@ -11,7 +12,7 @@ not yet tried on a real gamepad. No driver, block or toolbox change yet.
 | Buttons, sticks, analog L2 / R2 | yes | yes (+ Mute) |
 | Rumble | what Chrome offers (Windows: Xbox / XInput, DualShock 4; not DualSense) | yes |
 | Lights, adaptive triggers, motion, touchpad, battery | no | yes |
-| Page hidden | input stops (Chrome, by design) | should continue: checked in phase 0 |
+| Page hidden | input stops (Chrome, by design) | continues (tested) |
 | Connect | "press any button" | Chrome's picker, then the usual reconnect |
 
 A PS5 pad may be used with either entry; the common blocks work with both. A PS3 pad normally needs a third-party
@@ -48,8 +49,9 @@ Button labels (by position: Xbox X is not the PlayStation cross, Nintendo swaps 
 ## 4. Safety
 
 - Page hidden with the generic driver: Chrome freezes the last values, so force everything to neutral and log it.
-- DualSense silent for about 0.5 s: neutral.
-- Device loss: `handleDeviceLost` sets `stopRequested`; check that the motors of the other devices really stop.
+- DualSense silent for 0.5 s: neutral; silent for about 2 s: lost (`handleDeviceLost`). Chrome fired no `disconnect`
+  event when the pad was switched off, so silence is the only sign.
+- Device loss = the STOP button (owner's decision, all device families; done in phase 1), unless the device is optional.
 - STOP: rumble and trigger effects off (new branch in the main.js chain). New Run: old press events cleared.
 - The generic driver skips a DualSense that is already connected through WebHID.
 - Optional pad missing: sticks read 0, buttons compare `=== true`.
@@ -70,13 +72,20 @@ Button labels (by position: Xbox X is not the PlayStation cross, Nintendo swaps 
 3. Motion: tilt, rotation, shake.
 4. Optional: PS4 extras, live gamepad view, HMI tags, USB sound, waveform haptics.
 
-## 7. Questions for phase 0
+## 7. Phase 0 results (owner, 2026-12-27, Chrome 158, Windows, Bluetooth)
 
-- Does the Gamepad API still follow the DualSense after full mode? If not, does switching the pad off and on bring it back?
-- Does WebHID keep running when Chrome is minimized or not focused?
-- How long after the pad is switched off do the reports stop, and when does Chrome fire `disconnect`?
-- Does a rumble last until it is stopped, or must it be repeated?
-- Do all outputs work over Bluetooth?
+- All outputs work: rumble strong / weak, lightbar, player LEDs, Mute LED,
+  resistance / weapon / vibration effects, L2 alone. A 10 s rumble stopped by itself after 5-6 s: long ones must be repeated.
+- Input: about 660-690 reports/s, 0 checksum errors, longest silence 47 ms. Do no screen work per report.
+- WebHID keeps running not focused and minimized (374 stick changes in 14 s hidden).
+- Gamepad API: works when visible without focus; 0 changes when hidden; 0 changes in full mode, even visible
+  (WebHID saw 728 at the same time). It offers no rumble for this pad. 18 buttons, "standard" mapping, all seen.
+- Pad switched off: the reports stop, no `disconnect` event, the HIDDevice stays open. Switched on 25 s later: the
+  reports come back on the same object. So: connect() must wait for a first report ("is it switched on?"), and a
+  simple report (0x01) arriving after full mode means the pad restarted: read the calibration again, resend lights / effects.
+- Close and open again in the same page: no picker. After a page reload: not tested.
+- Any output report also switches the pad to full mode. Switching the pad off and on brings the Gamepad API back;
+  closing the WebHID device does not.
 
 ## 8. To tell the users
 

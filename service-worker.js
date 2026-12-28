@@ -30,10 +30,12 @@ const ASSETS = [
   "./blocks/lego_blocks.js",
   "./blocks/hmi_blocks.js",
   "./blocks/keyboard_blocks.js",
+  "./blocks/gamepad_blocks.js",
 
   // Generators
   "./generators/lego_generators.js",
   "./generators/hmi_generators.js",
+  "./generators/gamepad_generators.js",
 
   // Toolbox
   "./toolbox/toolbox.js",
@@ -56,6 +58,10 @@ const ASSETS = [
   "./device/DeviceLegoPFIRrcx.js",
   "./device/DeviceCCubesESP32BLE.js",
   "./device/DeviceESP32io.js",
+  "./device/gamepadCommon.js",
+  "./device/DeviceGamepad.js",
+  "./device/DeviceDualSense.js",
+  "./device/dualSenseProtocol.js",
 
   // Icons
   "./icons/icon-192.png",

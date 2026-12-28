@@ -38,6 +38,10 @@ Technic Move Hub is supported somehow (Porshe GT4) but it is not perfect.  First
 You must know the MAC address of each Cubes.  There is a blockly block to help you find out the MAC of your cubes or you can use tools on your phone like "nRF Connect".\
 (You will also need to install the NimBLE-Arduino library by h2zero in Arduino IDE)
 - **ESP32io**.  Generic IO plateform using ESP32 and Bluetooth Low Energy (BLE) to add Non Lego Sensors and Motors (Using H-Bridges) etc.
+- **Gamepads** (Bluetooth or USB), to drive your models. Pair the gamepad in Windows first, then choose in the connect list:
+	- **Gamepad (any)**: Xbox, PlayStation, Switch Pro etc. Press a button on the gamepad when asked. It stops responding while the window is minimized.
+	- **PS5 DualSense**: also gives rumble and the Mute button, and works while the window is minimized. To use the same gamepad as "Gamepad (any)" afterwards, switch it off and on.
+	- Exit Steam and DS4Windows completely: they can take, hide or duplicate the gamepad.
 
 
 For some devices, you need access to serial ports:

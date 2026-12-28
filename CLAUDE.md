@@ -23,7 +23,7 @@ Hardware is reached through Web Bluetooth / Web Serial / WebUSB / WebSocket. Cla
 1. `device/DeviceXxx.js`: `export class Xxx { constructor(name, manager) … async connect() … async disconnect() }`. Use the manager hooks the other drivers use: `manager._allocateName(prefix)`, `updateDeviceEntry`, `appendLog`, `_removeDevice`, and `handleDeviceLost` on unexpected disconnect.
 2. `deviceManager.js`: import the class, add `async connectXxx()` (copy `connectLegoLPF2`: try/catch, `_addDevice`, `_freeName` on failure).
 3. `main.js`: `import "./device/DeviceXxx.js"`, a `case` in the connect switch. `index.html`: an `<option>`.
-4. STOP: `main.js` has an if/else chain over device methods (`portsOff`, `stopMotor`, `stopAllMotors`…). A new driver must be reachable from it (SPIKE and LPF2 use `stopAllMotors`). The STOP button sets `window.stopRequested` BEFORE stopping the devices: otherwise a loop still sends a motor command while the stop awaits its reply, and the motor restarts.
+4. STOP: `main.js` has an if/else chain over device methods (`portsOff`, `stopMotor`, `stopAllMotors`…). A new driver must be reachable from it (SPIKE and LPF2 use `stopAllMotors`). The STOP button sets `window.stopRequested` BEFORE stopping the devices: otherwise a loop still sends a motor command while the stop awaits its reply, and the motor restarts. The same routine (`stopProgramAndDevices`) runs when a device that is not optional is lost.
 5. `service-worker.js`: add the file to `ASSETS`.
 6. Blocks (below), then docs.
 
@@ -63,4 +63,4 @@ Hardware is reached through Web Bluetooth / Web Serial / WebUSB / WebSocket. Cla
 - Messaging category (Between apps, MQTT): `docs/claude/messaging-mqtt.md`
 - Run / STOP / Run again, tasks: `docs/claude/run-stop-tasks.md`
 - HMI (operator screen; plan and decisions: `HMI_PLAN.md`): `docs/claude/hmi.md`
-- Gamepads (plan and decisions, phase 0 test page `gamepad-test.html`, `device/dualSenseProtocol.js`): `GAMEPAD_PLAN.md`
+- Gamepads (drivers, stale data, full mode, device loss = STOP; plan: `GAMEPAD_PLAN.md`): `docs/claude/gamepad.md`

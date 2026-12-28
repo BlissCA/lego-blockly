@@ -12,6 +12,8 @@ import "./blocks/hmi_blocks.js";
 import "./generators/lego_generators.js";
 import "./generators/hmi_generators.js";
 import "./blocks/keyboard_blocks.js";
+import "./blocks/gamepad_blocks.js";
+import "./generators/gamepad_generators.js";
 
 // Toolbox
 import toolbox from "./toolbox/toolbox.js";
@@ -34,6 +36,8 @@ import "./device/DeviceLegoPFIR.js";
 import "./device/DeviceLegoPFIRrcx.js";
 import "./device/DeviceCCubesESP32BLE.js";
 import "./device/DeviceESP32io.js";
+import "./device/DeviceGamepad.js";
+import "./device/DeviceDualSense.js";
 import "./device/deviceManager.js";
 
 // Messages between apps (topics)
@@ -1464,7 +1468,8 @@ document.getElementById("runBtn").onclick = async () => {
 
 // ---------------- STOP PROGRAM (Option A) ----------------
 
-document.getElementById("stopBtn").onclick = async () => {
+// The STOP button, and the loss of a device that is not optional (deviceManager.handleDeviceLost)
+async function stopProgramAndDevices() {
   // Stop the program FIRST: while the devices are being stopped (each stop awaits a reply), a running
   // loop must not send new motor commands, or they reach the device after the stop and restart the motor
   // Tasks may still run after the main flow ended ("Program finished"): STOP must stop them too, waits included
@@ -1478,9 +1483,12 @@ document.getElementById("stopBtn").onclick = async () => {
 
   logStatus("Stopping all Devices...");
 
-  for (const dev of window.deviceManager.devices) {
+  for (const dev of [...window.deviceManager.devices]) {   // a copy: a device lost meanwhile leaves the list
     try {
-      if (dev.portsOff) {
+      if (dev.stopGamepad) {
+        // Gamepad: rumble off
+        await dev.stopGamepad();
+      } else if (dev.portsOff) {
         // LEGO Interface A
         await dev.portsOff();
       } else if (dev.outOff) {
@@ -1542,7 +1550,9 @@ document.getElementById("stopBtn").onclick = async () => {
   const btn = document.getElementById("runBtn");
   btn.classList.remove("running");
 
-};
+}
+window.stopProgramAndDevices = stopProgramAndDevices;
+document.getElementById("stopBtn").onclick = () => stopProgramAndDevices();
 
 
 // ---------------- CONNECT DEVICES ----------------
@@ -1661,6 +1671,14 @@ async function connectBySwitch(sel) {
     
     case "ESP32io":
       dev = await window.deviceManager.connectESP32io();
+      break;
+
+    case "GAMEPAD":
+      dev = await window.deviceManager.connectGamepad();
+      break;
+
+    case "DUALSENSE":
+      dev = await window.deviceManager.connectDualSense();
       break;
 
     default:

@@ -446,6 +446,31 @@ const toolbox = {
       ]
     },
 
+    {
+      "kind": "category",
+      "name": "Gamepad",
+      "colour": "210",
+      "contents": [
+        { "kind": "category", "name": "Input", "colour": "210", "contents": [
+            { "kind": "block", "type": "gamepad_button", "fields": { "BUTTON": "cross" } },
+            { "kind": "block", "type": "gamepad_stick" },
+            { "kind": "block", "type": "gamepad_trigger", "fields": { "TRIGGER": "r2" } },
+            { "kind": "block", "type": "gamepad_wait_button", "fields": { "BUTTON": "cross" } }
+          ]
+        },
+        { "kind": "category", "name": "Output", "colour": "210", "contents": [
+            { "kind": "block", "type": "gamepad_rumble", "inputs": { "STRONG": { "shadow": { "type": "math_number", "fields": { "NUM": 50 } } }, "WEAK": { "shadow": { "type": "math_number", "fields": { "NUM": 50 } } }, "MS": { "shadow": { "type": "math_number", "fields": { "NUM": 300 } } } } },
+            { "kind": "block", "type": "gamepad_rumble_stop" }
+          ]
+        },
+        { "kind": "category", "name": "Misc", "colour": "210", "contents": [
+            { "kind": "block", "type": "gamepad_deadzone", "inputs": { "PERCENT": { "shadow": { "type": "math_number", "fields": { "NUM": 8 } } } } },
+            { "kind": "block", "type": "gamepad_response" }
+          ]
+        }
+      ]
+    },
+
     {"kind": "category", "name": "Int. A", "colour": 35, "contents": [
         {
           "kind": "category",
