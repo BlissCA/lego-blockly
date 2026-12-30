@@ -24,7 +24,8 @@ STOP, loss, reconnect, rumble, button modes). Xbox and other pads: not tested on
   (2026-12-27): switched off, it stays connected and the motors run on. Not solvable with the Gamepad API: a warning at
   connect points to the "PS5 DualSense" entry, where the loss is detected (owner OK).
   Measured with the test page (owner, same day): pauses up to 2.5 s at rest and up to 4.3 s with a stick held at the end
-  (-1.00). So a "stick held but no data" stop was rejected: short enough to be useful, it would stop a motor while driving. Connect waits for a NEW press (a pad frozen by the full mode
+  (-1.00). So a "stick held but no data" stop was rejected: short enough to be useful, it would stop a motor while driving. (2026-12-28: this pad's right stick X is faulty, it jumps to -100 untouched, so the 4.3 s may be the fault and not a held stick;
+  the 2.5 s at rest still make silence useless as a sign of loss.) Connect waits for a NEW press (a pad frozen by the full mode
   may show a button down for ever). Window hidden: Chrome gives no data, everything reads 0.
 - Phase 2 (2026-12-27; headless-tested, owner OK on a real pad): `dualsense_*` blocks, dropdown `getDualSenseDropdown`.
   Percent in the blocks -> 10 travel zones and 8 strengths (`zone`, `force` in the driver). Touch position is like a stick
@@ -40,6 +41,8 @@ STOP, loss, reconnect, rumble, button modes). Xbox and other pads: not tested on
   heading kept. Run resets the tilt zero and the heading.
   Limit: with the pad leaning back a lot, rolling it around its own long axis shows less left / right tilt (gravity hardly
   changes).
+- Battery: step 0-10 from the pad, shown as step x 10 + 5 like Linux and SDL (checked 2026-12-28). DS4Windows takes step 8 as full:
+  not used, the owner's pad shows 95 % (step 9) after a complete charge on a wall charger (65 % after a night on another supply).
 - Output blocks call `_turn(shouldStop)` first: pause for the page (a loop with only a light block froze the page), and a STOP
   that came while an input was being read ends the program before the effect is sent.
 - Full mode freezes the Gamepad API for that pad until it is switched off and on (any output report switches it too):
