@@ -48,3 +48,24 @@ The test starts 2 seconds after each power-up. Then open `gateway-test.html`.
 The running test uses the USB port, so `mpremote` cannot connect. First give the port back to the console:
 click **MicroPython: back to the console** in the test page, or press RESET and then hold BOOT within 2 seconds.
 Then repeat step 4.
+
+## The page cannot find the board
+
+First get the console: press RESET, then hold BOOT for 3 seconds. Close the test page's connection, because only one
+program at a time can use the port.
+
+1. Are both files on the board? The list must show `main.py` and `gwcore.py`:
+
+   ```
+   py -m mpremote connect COM5 ls
+   ```
+
+2. Did the test stop with an error? This shows it ("No such file" = no error so far):
+
+   ```
+   py -m mpremote connect COM5 cat :error.txt
+   ```
+
+   The file stays after the problem is solved. To delete it: `py -m mpremote connect COM5 rm :error.txt`
+
+Then press RESET to start the test again.

@@ -67,7 +67,17 @@ class Hardware:
         self.poll.register(sys.stdin, select.POLLIN)
         self.usb_byte = bytearray(1)
         self.usb_in = bytearray()
-        self.uart = machine.UART(0, baudrate=USB_BAUD)  # only the speed: the console keeps the port
+        self.usb_speed(USB_BAUD)
+
+    # Only the speed: the console keeps the port. MicroPython 1.29 sets the speed, then raises ESP_ERR_INVALID_STATE,
+    # because the console does not use the UART driver of ESP-IDF.
+    def usb_speed(self, baud):
+        from machine import UART
+
+        try:
+            UART(0, baudrate=baud)
+        except OSError:
+            pass
 
     def start_radio(self):
         self.sta.active(True)
@@ -253,7 +263,7 @@ def run(loops=-1):
             hw.advertise(hw.conn is None and not core.master and not core.has_master(ms()))
     finally:
         time.sleep_ms(50)
-        hw.uart.init(baudrate=115200)
+        hw.usb_speed(115200)
         micropython.kbd_intr(3)
     return core
 
@@ -269,7 +279,12 @@ def start():
         if not boot.value():
             print("BOOT held: console")
             return
-    run()
+    try:
+        run()
+    except Exception as e:  # kept in a file: the USB port is not a console during the test
+        with open("error.txt", "w") as f:
+            sys.print_exception(e, f)
+        raise
 
 
 if __name__ == "__main__":
