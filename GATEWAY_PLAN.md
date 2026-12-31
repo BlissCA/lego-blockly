@@ -147,8 +147,9 @@ The 1 s app refresh and 3 s limit allow for Chrome slowing the timers of a hidde
 
 ## 4. Groups and pairing
 
-- **First connection:** the gateway works alone at once, nothing to set up. The first **Add** creates the group (random
-  ID, name asked, default "Gateways1") and saves it in both gateways.
+- **First connection:** every gateway without a group is offered with **Add**, also the one connected to the PC (it can stay
+  a bridge, section 5.2). The first **Add** creates the group (random ID, name asked, default "Gateways1") and saves it in
+  the gateway on the PC and in the added one. A gateway used alone: one click on its own **Add**, the first time only.
 - **New gateways:** a gateway without a group announces itself about once per second on channels 1, 6 and 11. The master
   tells the app: it appears in the Devices list in 1-3 s, also while a program runs.
 - **Known gateways:** a member powered on later joins its master by itself, no click.
@@ -156,7 +157,7 @@ The 1 s app refresh and 3 s limit allow for Chrome slowing the timers of a hidde
   it. A gateway of another group shows as "in use by Crane", without Add (only if it is heard on the same channel).
 - **Two apps, the same group:** the second connection is refused: "This group is already controlled by another app".
 - **Leaving:** **Release** in the app; without that app, hold the gateway's BOOT button for 5 s while it runs.
-- **Channel:** 1 by default for a group; can be changed in the group's settings.
+- **Channel:** 6 by default for a group (channel test, section 10); can be changed in the group's settings.
 - No encryption at first: the group ID prevents mistakes, not attacks.
 
 ## 5. In the app
@@ -260,6 +261,32 @@ One sketch, `SketchArduino/LegoGateway/`, with one pin map per board in a header
 - `device/gatewayLink.js`: USB and BLE links.
 - `device/DeviceLegoGateway.js`: the connection: nodes, refresh, acknowledgements, group commands.
 - `device/DeviceLegoA_v3.js`, `device/DeviceLegoB_v3.js`: IO table + the methods of the blocks.
+
+**One generic driver, or one per kind of gateway?** Both, in two layers:
+
+```
+ Blocks:   Interface A blocks     PF IR blocks     Interface B blocks     (later: ESP32io blocks)
+                  |                    |                  |                       |
+ Devices:         +---- LegoA_v3 ------+              LegoB_v3               (later: Io_v3)       one small file per function
+                           |                              |                       |
+ Connection:               +------------- DeviceLegoGateway ----------------------+               generic, only one
+                                                |
+ Link:                              gatewayLink: USB or BLE                                       generic, only one
+```
+
+| Layer | What it does | Knows about Interface A / B? |
+|---|---|---|
+| Link + connection (generic) | USB / BLE, frames, which gateways are there, Add / Release / Rename, repeats, losses, STOP | no |
+| Device (one per function) | what the blocks call (`outPwm`, `getRot`...) and the meaning of the IO bytes | yes, its own only |
+
+- Why not one single driver: the blocks need a separate device for each gateway (`LegoA1`, `LegoB1`), with its own name,
+  dropdown, optional setting and loss. Interface A and B also have different methods.
+- Why a generic connection: the difficult part (radio, losses, safety) is written and tested once.
+- A new function later (I/O board...) = one device file + one part in the sketch + its interface type. Link, connection and
+  existing devices do not change.
+- PF IR is not a gateway of its own at first: it belongs to the Interface A gateway, as in V2. If infrared is added to the
+  other functions (section 9a), its methods go in one shared file that the devices use.
+- The sketch has the same two layers: a common part (USB, BLE, ESP-NOW, group) and one part per function.
 - `deviceManager.js`, `main.js`, `index.html`, `styles.css`, `service-worker.js`: usual checklist of CLAUDE.md, plus:
   devices that share one link, group rows, reconnecting through any gateway of the group.
 
@@ -364,10 +391,25 @@ from an input to GND = sensor, an LED with its resistor on an output = lamp).
    - So: C++ for the bridge and the normal gateways, MicroPython for the autonomous ones (decision 17).
    - The slowest 1 % of the C++ boards changes from one minute to the next (14 to 51 ms) with the same boards. Probably other
      2.4 GHz traffic (not proven; the owner's home has more than 60 Wi-Fi devices).
-     Version 3 of the test has "Compare channels": 1, 6 and 11, three times each, in turn. Not measured yet.
+     Version 3 of the test has "Compare channels": 1, 6 and 11, three times each, in turn.
      The owner's router (Asus RT-AC68U) uses channel 11 at 20 MHz. All the runs above were on channel 1.
      The house also has many Zigbee devices (Zigbee channel 25) and a few BLE devices with ESPHome Bluetooth proxies.
      Zigbee channels 11-14 share the air with Wi-Fi channel 1, 15-19 with 6, 21-24 with 11; 25 and 26 are mostly free.
+
+   Channel test (2026-12-30, C++ USB master, 6 Mbit/s, Bluetooth off, 9 runs of 1 minute in turn), 99 % in ms:
+
+   | Wi-Fi channel | C++ members | their longest | MicroPython member |
+   |---|---|---|---|
+   | 1 | 43 to 93 | 73 to 151 | 49 to 66 |
+   | 6 | 14 to 15 | 16 to 21 | 28 to 29 |
+   | 11 (the owner's Wi-Fi) | 16 to 20 | 21 to 47 | 19 to 22 |
+
+   - Channel 1 was bad in each of its 3 runs, 6 and 11 good in each of theirs: something in the air on channel 1 (source not
+     known). The C++ boards are within the target on 6 and 11.
+   - Default channel: **6**. The channel stays a setting, with a test like this one, because each house is different.
+   - MicroPython was slower on channel 6 than on 11, unlike the C++ boards: cause not known.
+   - Known problem, for the autonomous phase: the MicroPython board restarted once by itself at the start of the first run,
+     probably while it switched Bluetooth off. The 6 lost pings of the whole test come from that.
    - MicroPython as BLE master (Windows, 4 boards, 0 lost): median 102 to 105 ms, 99 % 183 to 243 ms: over the target of 120.
      Windows chose a connection interval of 60 ms; the C++ version asks for a shorter one and got 15 ms (median 32 to 33,
      99 % 105 to 115). MicroPython 1.29 has no function to ask for it, on any board.
