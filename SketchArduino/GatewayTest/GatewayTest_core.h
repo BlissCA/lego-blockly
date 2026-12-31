@@ -17,7 +17,8 @@ const uint8_t T_ANNOUNCE  = 0x60;   // member -> everybody (radio only): firmwar
 const uint8_t T_PING      = 0x70;   // tag (4), 7 bytes filled on the way back, padding
 const uint8_t T_PONG      = 0xF0;   // tag (4), radio time us (4, by the master), handling time us (2), rssi, padding
 const uint8_t T_START     = 0x71;   // stream period ms (2, 0 = off), stream data size, run number (new run = statistics at 0),
-                                    // version 2: radio speed Mbit/s, 1 = Bluetooth off where the app does not use it
+                                    // version 2: radio speed Mbit/s, 1 = Bluetooth off where the app does not use it,
+                                    // version 3: Wi-Fi channel (all gateways change together, see CHANNEL_DELAY_MS)
 const uint8_t T_STREAM    = 0xF1;   // counter (4), padding
 const uint8_t T_STATS_REQ = 0x72;
 const uint8_t T_STATS     = 0xF2;   // run, longest loop us (4), loops > 10 ms (2), radio failures (2), radio refused (2),
@@ -25,7 +26,7 @@ const uint8_t T_STATS     = 0xF2;   // run, longest loop us (4), loops > 10 ms (
 const uint8_t T_EXIT      = 0x7E;   // MicroPython only: back to the console
 
 const uint8_t  PROTO_VERSION = 1;
-const uint8_t  FW_VERSION    = 2;
+const uint8_t  FW_VERSION    = 3;
 const uint8_t  KIND_CPP      = 1;   // (2 = MicroPython)
 const uint8_t  NODE_LINK     = 0;
 const uint8_t  NODE_SELF     = 1;   // the master's own number; members get 2, 3...
@@ -39,6 +40,9 @@ const uint32_t MEMBER_TIMEOUT_MS = 3000;
 const uint32_t ANNOUNCE_MS       = 1000;
 const uint32_t RADIO_STUCK_US    = 300000;   // no confirmation of a packet for so long: restart the radio
 const uint32_t RADIO_SLOW_US     = 20000;
+const uint8_t  HOME_CHANNEL      = 1;        // where the gateways find each other
+const uint32_t CHANNEL_DELAY_MS  = 300;      // between T_START and the change: every gateway must have it first
+const uint32_t CHANNEL_HOLD_MS   = 5000;     // master: back to the home channel when no T_START came for so long
 
 static inline void     put16(uint8_t* p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
 static inline void     put32(uint8_t* p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -109,9 +113,10 @@ struct GatewayHw {
   void (*radioReset)();                                                  // restart the radio
   void (*setOptions)(uint8_t rate, bool bluetoothOff);                   // from T_START
   void (*moreStats)(uint8_t* d);                                         // last radio error (2), BLE interval x 1.25 ms (2),
-                                                                         // Bluetooth 1 on 2 off, radio speed
+                                                                         // Bluetooth 1 on 2 off, radio speed, Wi-Fi channel
   uint16_t (*radioFails)();                                              // packets without acknowledgement so far
   uint32_t (*freeMemory)();
+  void (*setChannel)(uint8_t channel);                                   // Wi-Fi channel, never while a packet is leaving
 };
 
 const uint8_t RADIO_ALL[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -150,6 +155,7 @@ class GatewayCore {
       master = true;
       link = fromLink;
       lastAppMs = nowMs;
+      goHome(nowMs);
       uint8_t d[8] = {PROTO_VERSION, kind, board, link, id[0], id[1], id[2], FW_VERSION};
       emit(T_WELCOME, NODE_LINK, seqOut++, d, sizeof(d));
       sendNode(NODE_SELF);
@@ -218,7 +224,8 @@ class GatewayCore {
       put32(d, streamCount++);
       emit(T_STREAM, master ? NODE_SELF : myNode, seqOut++, d, streamSize);
     }
-    pump();
+    if (master ? nowMs - lastStartMs > CHANNEL_HOLD_MS : !hasMaster(nowMs)) goHome(nowMs);
+    pump(nowMs);
   }
 
   // The next tick does not count the time since the last one (after a slow but wanted action)
@@ -249,6 +256,14 @@ class GatewayCore {
   uint32_t sentUs = 0, refusedSinceUs = 0;
   uint32_t packets = 0, maxSendUs = 0;
   uint16_t slowSends = 0, radioErrors = 0, radioResets = 0;
+  uint8_t  channel = HOME_CHANNEL, wantChannel = HOME_CHANNEL;
+  uint32_t channelAtMs = 0, lastStartMs = 0;
+
+  void goHome(uint32_t nowMs) {
+    if (wantChannel == HOME_CHANNEL) return;
+    wantChannel = HOME_CHANNEL;
+    channelAtMs = nowMs;
+  }
 
   void clearRadio() { for (auto& o : outs) o.len = 0; }
 
@@ -272,7 +287,7 @@ class GatewayCore {
   }
 
   // One packet at a time, each destination in turn
-  void pump() {
+  void pump(uint32_t nowMs) {
     uint32_t us = microsNow();
     if (sending) {
       if (hw.radioBusy()) { if (us - sentUs > RADIO_STUCK_US) restartRadio(); return; }
@@ -282,6 +297,10 @@ class GatewayCore {
         if (took > maxSendUs) maxSendUs = took;
         if (took > RADIO_SLOW_US) slowSends++;
       }
+    }
+    if (channel != wantChannel && (int32_t)(nowMs - channelAtMs) >= 0) {
+      channel = wantChannel;
+      hw.setChannel(channel);
     }
     for (uint8_t k = 0; k < OUTS; k++) {
       uint8_t i = (nextOut + k) % OUTS;
@@ -352,8 +371,12 @@ class GatewayCore {
       streamMs = ms;
       streamSize = d[2] < 4 ? 4 : (d[2] > DATA_MAX ? DATA_MAX : d[2]);
       if (len >= 6) hw.setOptions(d[4], d[5] && !(master && link == 2));
+      if (len >= 7 && d[6] >= 1 && d[6] <= 13) {
+        lastStartMs = nowMs;
+        if (d[6] != wantChannel) { wantChannel = d[6]; channelAtMs = nowMs + CHANNEL_DELAY_MS; }
+      }
     } else if (f[0] == T_STATS_REQ) {
-      uint8_t s[41] = {0};
+      uint8_t s[42] = {0};
       s[0] = run;
       put32(s + 1, maxLoopUs);
       put16(s + 5, slowLoops);

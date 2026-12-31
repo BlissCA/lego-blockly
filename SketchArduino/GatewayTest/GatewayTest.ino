@@ -8,6 +8,7 @@
   Boards:    ESP32 Dev Module (ESP-WROOM-32), ESP32S3 Dev Module (use the USB connector marked UART / COM)
   Library:   NimBLE-Arduino 2.x (h2zero)
   Version 2: one radio packet at a time, frames grouped, radio restarted when it is stuck, radio speed and Bluetooth off
+  Version 3: the Wi-Fi channel is chosen in the page (compare 1, 6 and 11)
   Partition: the default one is large enough (the sketch takes about 1.14 MB of its 1.25 MB)
 */
 #include <Arduino.h>
@@ -20,7 +21,6 @@
 #include "GatewayTest_types.h"
 
 const uint32_t USB_BAUD   = 460800;
-const uint8_t  RADIO_CHANNEL = 1;
 const char*    BLE_SERVICE = "7a0f0001-4c42-4777-8a01-476174657761";
 const char*    BLE_RX      = "7a0f0002-4c42-4777-8a01-476174657761";   // app -> gateway
 const char*    BLE_TX      = "7a0f0003-4c42-4777-8a01-476174657761";   // gateway -> app
@@ -33,6 +33,7 @@ volatile bool     radioWaiting = false;   // a packet is not confirmed yet
 volatile uint32_t radioDoneAt = 0;
 uint16_t radioError = 0;
 uint8_t  radioRate = 1, wantedRate = 1;   // Mbit/s
+uint8_t  radioChannel = HOME_CHANNEL;
 bool     bluetoothOn = false, wantBluetoothOff = false;
 
 NimBLECharacteristic* bleTx = nullptr;
@@ -93,7 +94,7 @@ bool     radioBusy()   { return radioWaiting; }
 uint32_t radioDoneUs() { return radioDoneAt; }
 
 bool startEspNow() {
-  esp_wifi_set_channel(RADIO_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  esp_wifi_set_channel(radioChannel, WIFI_SECOND_CHAN_NONE);
   bool ok = esp_now_init() == ESP_OK;
   esp_now_register_recv_cb(onRadio);
   esp_now_register_send_cb(onRadioSent);
@@ -107,6 +108,12 @@ void radioReset() {
   esp_wifi_start();
   radioWaiting = false;
   startEspNow();
+}
+
+void setChannel(uint8_t channel) {
+  radioChannel = channel;
+  esp_err_t e = esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+  if (e != ESP_OK) radioError = e;
 }
 
 // ---------------- Options of a run ----------------
@@ -141,6 +148,10 @@ void moreStats(uint8_t* d) {
   put16(d + 2, bluetoothOn && bleOpen ? NimBLEDevice::getServer()->getPeerInfoByHandle(bleHandle).getConnInterval() : 0);
   d[4] = bluetoothOn ? 1 : 2;
   d[5] = radioRate;
+  uint8_t channel = 0;
+  wifi_second_chan_t second;
+  esp_wifi_get_channel(&channel, &second);
+  d[6] = channel;   // the real one
 }
 
 // ---------------- App link ----------------
@@ -216,7 +227,7 @@ void setup() {
   core.board = 3;
 #endif
   core.startNumber = esp_random();
-  core.hw = {toApp, toRadio, radioBusy, radioDoneUs, radioReset, setOptions, moreStats, radioFails, freeMemory};
+  core.hw = {toApp, toRadio, radioBusy, radioDoneUs, radioReset, setOptions, moreStats, radioFails, freeMemory, setChannel};
   core.microsNow = microsNow;
 
   radioQueue = xQueueCreate(24, sizeof(RadioPacket));

@@ -1,7 +1,7 @@
 # LEGO Blockly gateways V3 (Interface A and B over ESP-NOW): plan
 
 Status: design discussed with the owner on 2026-12-30. Phase 0 (measuring tools, C++ and MicroPython) built the same day,
-the C++ version measured on real boards (section 10, phase 0), the MicroPython version on an ESP32 as a member and as a USB master. "Owner" marks a decision; the rest is a proposal.
+the C++ version measured on real boards (section 10, phase 0), the MicroPython version on an ESP32 as a member and as a USB and BLE master. "Owner" marks a decision; the rest is a proposal.
 
 Goal: several Interface A and Interface B gateways (ESP32) controlled through **one** USB or BLE connection. The gateway
 connected to the PC passes the data to the others by ESP-NOW.
@@ -43,6 +43,12 @@ PC (Chrome) == USB/BLE ==> gateway --+
 15. Usual setup: a **bridge** on USB, and all the Interface A / B gateways remote, by ESP-NOW. BLE is for special cases
     (for example an Android phone), not the recommended link.
 16. Targets, C++ and MicroPython: 99 % of the round trips under 25 ms by USB, 120 ms by BLE.
+17. (2026-12-31) **C++** for the bridge and the normal gateways, **MicroPython** for the autonomous ones.
+18. The normal gateways are remote I/O of a host "PLC" (Lego Blockly): speed, regularity and reliability come first, with
+    ESP-NOW as a virtual cable. An autonomous gateway is not remote I/O: it runs its program locally, and the host only
+    exchanges messages with it and starts / stops programs.
+19. About 6 gateways is already a very big project: design and test for 6 (the protocol allows more).
+20. Interface A and B first. The other functions of a universal gateway (section 9a) are decided later.
 
 ## 3. Protocol (version 1)
 
@@ -273,7 +279,7 @@ without the PC.
   standard blocks; the Interface A / B blocks get Python generators. Tasks and waits become `asyncio`. Blocks that need
   the PC (HMI, hubs, gamepads...) are refused with a clear message. The programs are stored apart from the firmware.
 
-**One firmware or two?** Decided after phase 0:
+**One firmware or two?** Decided after phase 0: two (decision 17, second line of the table).
 
 | Phase 0 result for MicroPython | Choice |
 |---|---|
@@ -284,6 +290,33 @@ without the PC.
 nothing else: MicroPython and the gateway modules are one firmware (frozen modules), built automatically on GitHub. The
 firmware is written in parts, not as one merged file, so that an update keeps the name and the group. USB is shared with
 the MicroPython console: keep a way back to it (BOOT held after a reset).
+
+## 9a. Universal gateway (idea of the owner, 2026-12-31; to be decided after Interface A and B)
+
+The PF IR and ESP32io boards as members of a group. Not the Circuit Cubes bridge: it needs Bluetooth all the time.
+
+One sketch, and each gateway has a **function**, chosen in the app and saved:
+
+| Function | Also possible on the same board |
+|---|---|
+| None (bridge) | infrared send / receive |
+| Interface A | infrared send / receive |
+| Interface B | infrared send / receive |
+| I/O board (ESP32io) | infrared send / receive, on pins that are not used by the I/O |
+
+- **Infrared send:** already in the Interface A sketch V6 (pin 4). There the loop waits until the message is sent: in V3 the
+  ESP32 hardware (RMT) sends it in the background, so that inputs and radio go on.
+- **Infrared receive:** exists in the PF IR sketches (TSOP receiver on pin 16). In V3: received by the RMT hardware, sent to
+  the app as an event. Pin 16 is also the planned Interface B serial port: another pin is needed there. While the gateway
+  sends, its own receiver is ignored.
+- **I/O board:** the processor is not the problem: encoders are counted by hardware, the speed control runs every 5 ms.
+  The steppers cost the most (20000 interrupts per second). Pins are the problem: Interface A uses 8 of the pins that
+  ESP32io offers, plus pin 4. So I/O and Interface A or B are not combined on one board at first: one more ESP32 is simple
+  and cheap, and a fault stays on one board.
+- The closed loops (speed, position, steppers) stay in the gateway: a radio delay does not disturb them. Loss of the
+  master = outputs off.
+- The existing ESP32io text commands can travel in the frames of section 3, so the driver and the blocks change little.
+- To measure: ESP32io with ESP-NOW running, motor control and steppers at the same time. The present separate bridges stay.
 
 ## 10. Phases
 
@@ -328,10 +361,17 @@ from an input to GND = sensor, an LED with its resistor on an output = lamp).
    | MicroPython | 27 to 35 / 53 to 63 | - |
 
    - MicroPython as a member: within the target. As a USB master: works, but too slow (even the median is over 25 ms).
-   - Proposal (owner to confirm): C++ for the bridge and the normal gateways, MicroPython for the autonomous ones (section 9).
+   - So: C++ for the bridge and the normal gateways, MicroPython for the autonomous ones (decision 17).
    - The slowest 1 % of the C++ boards changes from one minute to the next (14 to 51 ms) with the same boards. Probably other
-     2.4 GHz traffic (not proven). To test: other Wi-Fi channels than 1.
-   - Not measured: MicroPython as BLE master, MicroPython on the S3.
+     2.4 GHz traffic (not proven; the owner's home has more than 60 Wi-Fi devices).
+     Version 3 of the test has "Compare channels": 1, 6 and 11, three times each, in turn. Not measured yet.
+     The owner's router (Asus RT-AC68U) uses channel 11 at 20 MHz. All the runs above were on channel 1.
+     The house also has many Zigbee devices (Zigbee channel 25) and a few BLE devices with ESPHome Bluetooth proxies.
+     Zigbee channels 11-14 share the air with Wi-Fi channel 1, 15-19 with 6, 21-24 with 11; 25 and 26 are mostly free.
+   - MicroPython as BLE master (Windows, 4 boards, 0 lost): median 102 to 105 ms, 99 % 183 to 243 ms: over the target of 120.
+     Windows chose a connection interval of 60 ms; the C++ version asks for a shorter one and got 15 ms (median 32 to 33,
+     99 % 105 to 115). MicroPython 1.29 has no function to ask for it, on any board.
+   - Not measured: MicroPython on the S3, Android.
 1. **One Interface A gateway by USB:** protocol, drivers, existing A blocks, STOP, loss, reconnect.
 2. **ESP-NOW:** several gateways, Add / Release / Rename / Identify, group rows.
 3. **BLE link.**
@@ -339,7 +379,7 @@ from an input to GND = sensor, an LED with its resistor on an output = lamp).
 5. **Finish:** two groups side by side, channel setting, README, firmware instructions.
 6. **Installation page** (section 9).
 7. **Autonomous gateway** (section 9): Python generators, download, start / stop, messages between gateways.
-8. **Later, if wanted:** ESP32io boards as members, A and B on the same gateway.
+8. **Universal gateway** (section 9a), to be decided after Interface A and B: the infrared functions, then the I/O board functions.
 
 If phase 0 shows a BLE master is not good enough: USB master only, and BLE for a gateway used alone.
 

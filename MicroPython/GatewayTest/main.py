@@ -8,7 +8,6 @@ import sys
 import time
 
 USB_BAUD = 460800
-RADIO_CHANNEL = 1
 _SERVICE = "7a0f0001-4c42-4777-8a01-476174657761"
 _RX = "7a0f0002-4c42-4777-8a01-476174657761"  # app -> gateway
 _TX = "7a0f0003-4c42-4777-8a01-476174657761"  # gateway -> app
@@ -60,6 +59,7 @@ class Hardware:
         self.radio.config(rxbuf=4096)
         self.rates = {1: espnow.RATE_1M, 6: espnow.RATE_6M, 24: espnow.RATE_24M}
         self.rate = self.wanted_rate = 1
+        self.channel = 1
         self.want_ble_off = False
         self.radio_error = 0
         self.start_radio()
@@ -86,7 +86,7 @@ class Hardware:
 
     def start_radio(self):
         self.sta.active(True)
-        self.sta.config(channel=RADIO_CHANNEL)
+        self.sta.config(channel=self.channel)
         if self.ble is None:
             self.sta.config(pm=0)  # no power saving
         self.radio.active(True)
@@ -99,6 +99,10 @@ class Hardware:
         self.radio.active(False)
         self.sta.active(False)
         self.start_radio()
+
+    def set_channel(self, channel):
+        self.channel = channel
+        self.sta.config(channel=channel)
 
     def radio_busy(self):
         s = self.radio.stats()
@@ -122,7 +126,8 @@ class Hardware:
         return False
 
     def more_stats(self):
-        return self.radio_error, self.ble_interval if self.conn is not None else 0, 1 if self.ble else 2, self.rate
+        interval = self.ble_interval if self.conn is not None else 0
+        return self.radio_error, interval, 1 if self.ble else 2, self.rate, self.sta.config("channel")
 
     def _ble_event(self, event, data):
         # The MTU (21) and the connection parameters (27) may come before "connected": reset them at the end of a connection
@@ -219,7 +224,7 @@ def run(loops=-1):
     radio, table = hw.radio, hw.radio.peers_table
     gc.collect()
     micropython.kbd_intr(-1)  # from now on 0x03 is data, not Ctrl-C
-    sys.stdout.buffer.write(b"\r\nGatewayTest MicroPython v2  " + hw.name.encode() + b"\r\n\x00")
+    sys.stdout.buffer.write(b"\r\nGatewayTest MicroPython v3  " + hw.name.encode() + b"\r\n\x00")
     try:
         while loops and not core.exit:
             loops -= 1

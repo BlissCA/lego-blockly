@@ -42,7 +42,7 @@ export class GatewayTest {
 
   present() { return [...this.nodes.values()].filter(n => n.present); }
 
-  // opts: { pingMs, size, streamMs, streamSize, rate, btOff }
+  // opts: { pingMs, size, streamMs, streamSize, rate, btOff, channel }
   start(opts) {
     this.opts = opts;
     this.runId = (this.runId % 255) + 1;
@@ -89,7 +89,7 @@ export class GatewayTest {
       this.nextStart = t + 1000;
       for (const n of this.present()) {
         out.push(makeFrame(T.START, n.node, this.next(), [o.streamMs & 0xFF, o.streamMs >> 8, o.streamSize, this.runId,
-          o.rate || 1, o.btOff ? 1 : 0]));
+          o.rate || 1, o.btOff ? 1 : 0, o.channel || 1]));
       }
     }
     if (t >= this.nextPing) {
@@ -182,13 +182,13 @@ export class GatewayTest {
       if (n) n.stats = { run: d[0], loopMs: u32(d, 1) / 1000, slowLoops: u16(d, 5), radioFails: u16(d, 7), radioRefused: u16(d, 9),
         appDrops: u16(d, 11), freeKB: Math.round(u32(d, 13) / 1024), upS: u32(d, 17) };
       if (n && d.length >= 41) Object.assign(n.stats, { resets: u16(d, 21), errors: u16(d, 23), packets: u32(d, 25), maxSendMs: u32(d, 29) / 1000,
-        slowSends: u16(d, 33), lastError: u16(d, 35), bleMs: u16(d, 37) * 1.25, bluetooth: d[39] === 2 ? "off" : "on", rate: d[40] });
+        slowSends: u16(d, 33), lastError: u16(d, 35), bleMs: u16(d, 37) * 1.25, bluetooth: d[39] === 2 ? "off" : "on", rate: d[40], channel: d[41] });   // channel: version 3
     }
   }
 
   // Result of the run: one entry per gateway and per window state (visible / hidden)
   result(label = "") {
-    const rows = [];
+    const rows = [], limit = targets(this.master)[0];
     for (const n of this.nodes.values()) {
       if (!n.b) continue;
       for (const seg of ["visible", "hidden"]) {
@@ -202,6 +202,7 @@ export class GatewayTest {
           lostPct: 100 * b.lost / b.sent, avg: rtt.length ? rtt.reduce((s, v) => s + v, 0) / rtt.length : null,
           p50: percentile(rtt, 0.5), p95: percentile(rtt, 0.95), p99: percentile(rtt, 0.99), max: rtt.length ? rtt.at(-1) : null,
           radioP50: percentile(radio, 0.5), radioP99: percentile(radio, 0.99), procP99: percentile(proc, 0.99),
+          late: rtt.filter(v => v > limit).length + b.lost,
           streamPct: total ? 100 * b.streamLost / total : null, streamGap: b.streamGap, drops: n.drops, stats: n.stats });
       }
     }
@@ -212,8 +213,10 @@ export class GatewayTest {
 const f1 = (v) => (v === null || v === undefined ? "-" : v.toFixed(1));
 
 // Targets of the plan: 99 % of the round trips under 25 ms by USB and 120 ms by BLE, no silence longer than 200 / 300 ms
+const targets = (master) => (master?.link === "BLE" ? [120, 300] : [25, 200]);
+
 export function verdict(r) {
-  const [limit, silence] = r.master?.link === "BLE" ? [120, 300] : [25, 200];
+  const [limit, silence] = targets(r.master);
   const rows = r.rows.filter(x => x.seg === "visible");
   const problems = [];
   if (!rows.length) return { ok: false, text: "nothing measured" };
@@ -223,9 +226,32 @@ export function verdict(r) {
     if (x.streamGap > silence) problems.push(`${x.id}: silence of ${Math.round(x.streamGap)} ms (target ${silence})`);
     if (x.lostPct > 1) problems.push(`${x.id}: ${x.lostPct.toFixed(1)} % of the pings lost (target 1 %)`);
     if (x.stats?.resets) problems.push(`${x.id}: radio restarted ${x.stats.resets} time(s)`);
+    const wanted = r.opts.channel || 1;
+    if (x.stats && (x.stats.channel ?? 1) !== wanted) {
+      problems.push(`${x.id}: on channel ${x.stats.channel ?? 1} instead of ${wanted}${x.stats.channel ? "" : " (version 3 of the test is needed)"}`);
+    }
     if (x.drops) problems.push(`${x.id}: lost ${x.drops} time(s)`);
   }
   return { ok: !problems.length, text: problems.length ? problems.join("; ") : "within the targets" };
+}
+
+// One line per Wi-Fi channel when several were tried: all the pings to the members (the master does not use the radio)
+export function channelSummary(runs) {
+  const list = new Map();
+  const settings = (r) => [r.master?.id, r.master?.link, r.opts.rate, r.opts.btOff, r.opts.pingMs, r.opts.size, r.opts.streamMs, r.opts.streamSize].join();
+  for (const r of runs) {
+    if (settings(r) !== settings(runs.at(-1))) continue;   // only runs that can be compared with the last one
+    const ch = r.opts.channel || 1, rows = r.rows.filter(x => !x.master && x.seg === "visible");
+    if (!rows.length) continue;
+    if (!list.has(ch)) list.set(ch, { channel: ch, sent: 0, late: 0, worst: [] });
+    const c = list.get(ch);
+    for (const x of rows) { c.sent += x.sent; c.late += x.late; }
+    c.worst.push(Math.max(...rows.map(x => x.p99 ?? Infinity)));
+  }
+  if (list.size < 2) return [];
+  return [...list.values()].sort((a, b) => a.channel - b.channel).map(c =>
+    `Channel ${c.channel}: ${(100 * c.late / c.sent).toFixed(2)} % of ${c.sent} pings over the target or lost; ` +
+    `slowest gateway in each run, 99 % = ${c.worst.map(v => (v === Infinity ? "-" : v.toFixed(1))).join(" / ")} ms`);
 }
 
 export function runToText(r, i) {
@@ -233,7 +259,7 @@ export function runToText(r, i) {
   const lines = [
     `Run ${i}${r.label ? ` "${r.label}"` : ""}: master ${m.id} ${m.kind} ${m.board} by ${m.link}; ` +
       `ping ${r.opts.pingMs} ms / ${r.opts.size} bytes, stream ${r.opts.streamMs} ms / ${r.opts.streamSize} bytes; ` +
-      `radio ${r.opts.rate || 1} Mbit/s, unused Bluetooth ${r.opts.btOff ? "off" : "on"}; ` +
+      `radio ${r.opts.rate || 1} Mbit/s, unused Bluetooth ${r.opts.btOff ? "off" : "on"}, channel ${r.opts.channel || 1}; ` +
       `visible ${Math.round(r.time.visible / 1000)} s, hidden ${Math.round(r.time.hidden / 1000)} s`,
     `  ${verdict(r).ok ? "OK" : "NOT OK"}: ${verdict(r).text}`,
     `  page: longest pause ${f1(r.pageGap.visible)} ms visible, ${f1(r.pageGap.hidden)} ms hidden; link busy ${r.linkBusy}`
@@ -247,7 +273,7 @@ export function runToText(r, i) {
       const s = x.stats;
       lines.push(`      board: longest loop ${f1(s.loopMs)} ms, loops > 10 ms ${s.slowLoops}, radio fails ${s.radioFails}, refused ${s.radioRefused}, ` +
         `app drops ${s.appDrops}, free ${s.freeKB} KB, up ${s.upS} s${x.drops ? `, LOST ${x.drops} time(s)` : ""}`);
-      if (s.bluetooth) lines.push(`      radio: ${s.rate} Mbit/s, Bluetooth ${s.bluetooth}, packets ${s.packets}, longest send ${f1(s.maxSendMs)} ms, sends > 20 ms ${s.slowSends}, ` +
+      if (s.bluetooth) lines.push(`      radio: ${s.channel ? `channel ${s.channel}, ` : ""}${s.rate} Mbit/s, Bluetooth ${s.bluetooth}, packets ${s.packets}, longest send ${f1(s.maxSendMs)} ms, sends > 20 ms ${s.slowSends}, ` +
         `errors ${s.errors}${s.lastError ? ` (last 0x${s.lastError.toString(16)})` : ""}, restarts ${s.resets}${s.bleMs ? `, BLE interval ${s.bleMs} ms` : ""}`);
       else lines.push("      radio: version 1 of the test: the radio settings are ignored");
     }

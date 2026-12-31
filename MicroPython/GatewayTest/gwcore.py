@@ -17,7 +17,7 @@ T_STATS = const(0xF2)
 T_EXIT = const(0x7E)
 
 PROTO_VERSION = const(1)
-FW_VERSION = const(2)
+FW_VERSION = const(3)
 KIND_MPY = const(2)
 NODE_SELF = const(1)
 MAX_MEMBERS = const(10)
@@ -31,6 +31,9 @@ ANNOUNCE_MS = const(1000)
 RADIO_STUCK_US = const(300000)  # no confirmation of a packet for so long: restart the radio
 RADIO_SLOW_US = const(20000)
 OUT_MAX = const(14)
+HOME_CHANNEL = const(1)  # where the gateways find each other
+CHANNEL_DELAY_MS = const(300)  # between T_START and the change: every gateway must have it first
+CHANNEL_HOLD_MS = const(5000)  # master: back to the home channel when no T_START came for so long
 
 RADIO_ALL = b"\xff\xff\xff\xff\xff\xff"
 
@@ -119,7 +122,8 @@ class Member:
 class GatewayCore:
     # hw: to_app(frame) -> bool, to_radio(mac, packet) -> bool, radio_fails() -> int, free_memory() -> int, us() -> int,
     #     radio_busy() -> bool (the last packet is not confirmed yet), radio_reset(), set_options(rate, bluetooth_off),
-    #     more_stats() -> last radio error, BLE interval (x 1.25 ms, 0 = unknown), Bluetooth (1 on, 2 off), radio speed
+    #     more_stats() -> last radio error, BLE interval (x 1.25 ms, 0 = unknown), Bluetooth (1 on, 2 off), radio speed,
+    #     Wi-Fi channel; set_channel(channel), never called while a packet is leaving
     def __init__(self, hw, board, board_id, start_number, now_ms=0):
         self.hw = hw
         self.kind = KIND_MPY
@@ -151,6 +155,8 @@ class GatewayCore:
         self.sending = False
         self.sent_us = 0
         self.refused_since = None
+        self.channel = self.want_channel = HOME_CHANNEL
+        self.channel_at = self.last_start = now_ms
         self.packets = self.max_send = self.slow_sends = self.radio_errors = self.radio_resets = 0
 
     def has_master(self, now_ms):
@@ -168,6 +174,7 @@ class GatewayCore:
             self.master = True
             self.link = link
             self.last_app = now_ms
+            self._go_home(now_ms)
             i = self.info
             self._emit(T_WELCOME, 0, self._next(), bytes((PROTO_VERSION, i[0], i[1], link, i[2], i[3], i[4], FW_VERSION)))
             for n in range(len(self.members) + 1):
@@ -244,8 +251,17 @@ class GatewayCore:
                 d = struct.pack("<I", self.stream_count) + self.stream_pad
                 self.stream_count += 1
                 self._emit(T_STREAM, NODE_SELF if self.master else self.my_node, self._next(), d)
-        if self.sending or self.out:
-            self._pump()
+        if self.want_channel != HOME_CHANNEL and (
+            since(now_ms, self.last_start) > CHANNEL_HOLD_MS if self.master else not self.has_master(now_ms)
+        ):
+            self._go_home(now_ms)
+        if self.sending or self.out or self.channel != self.want_channel:
+            self._pump(now_ms)
+
+    def _go_home(self, now_ms):
+        if self.want_channel != HOME_CHANNEL:
+            self.want_channel = HOME_CHANNEL
+            self.channel_at = now_ms
 
     # The next tick does not count the time since the last one (after a slow but wanted action)
     def skip_loop_time(self):
@@ -284,7 +300,7 @@ class GatewayCore:
         self.hw.radio_reset()
 
     # One packet at a time
-    def _pump(self):
+    def _pump(self, now_ms):
         hw = self.hw
         us = hw.us()
         if self.sending:
@@ -298,6 +314,9 @@ class GatewayCore:
                 self.max_send = took
             if took > RADIO_SLOW_US:
                 self.slow_sends += 1
+        if self.channel != self.want_channel and since(now_ms, self.channel_at) < _HALF:
+            self.channel = self.want_channel
+            hw.set_channel(self.channel)
         if not self.out:
             return
         mac, packet = self.out[0]
@@ -364,10 +383,15 @@ class GatewayCore:
                 self.stream_pad = bytes(size - 4)
             if n >= 6:
                 self.hw.set_options(f[9], bool(f[10]) and not (self.master and self.link == 2))
+            if n >= 7 and 1 <= f[11] <= 13:
+                self.last_start = now_ms
+                if f[11] != self.want_channel:
+                    self.want_channel = f[11]
+                    self.channel_at = (now_ms + CHANNEL_DELAY_MS) & _MASK
         elif kind == T_STATS_REQ:
             hw = self.hw
             self._emit(T_STATS, f[1], f[2] | f[3] << 8, struct.pack(
-                "<BIHHHHIIHHIIHHHBB", self.run, self.max_loop, min(self.slow_loops, 65535),
+                "<BIHHHHIIHHIIHHHBBB", self.run, self.max_loop, min(self.slow_loops, 65535),
                 (hw.radio_fails() - self.fails_at_start) & 0xFFFF, self.refused & 0xFFFF, self.app_drops & 0xFFFF,
                 hw.free_memory(), self.up_s, self.radio_resets & 0xFFFF, self.radio_errors & 0xFFFF, self.packets,
                 self.max_send, self.slow_sends & 0xFFFF, *hw.more_stats()))
