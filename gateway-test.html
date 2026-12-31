@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LEGO Blockly - Gateway test</title>
+<link rel="icon" href="favicon.ico">
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 1200px; padding: 16px; color: #111; background: #f4f5f7; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 8px; }
+  section { background: #fff; border: 1px solid #cfd4da; border-radius: 8px; padding: 14px; margin-top: 14px; overflow-x: auto; }
+  button, select, input { font: inherit; }
+  button { padding: 5px 12px; margin: 2px 4px 2px 0; cursor: pointer; }
+  button:disabled { cursor: default; }
+  label { margin-right: 14px; white-space: nowrap; }
+  input[type=number] { width: 62px; }
+  .muted { color: #555; }
+  table { border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+  th, td { padding: 4px 10px; border-top: 1px solid #eceff2; text-align: right; white-space: nowrap; }
+  th { color: #555; font-weight: 600; }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  .gone { color: #888; }
+  .good { color: #1a7f37; font-weight: 600; }
+  .bad { color: #b42318; font-weight: 600; }
+  pre { margin: 8px 0 0; padding: 10px; background: #f4f5f7; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 220px; overflow: auto; }
+  progress { width: 220px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<h1>Gateway test (phase 0)</h1>
+<div class="muted">Measures the delay and the losses between Chrome, the master gateway and the other gateways (ESP-NOW).
+No LEGO interface needed. Disconnect the boards from Lego Blockly and close the Arduino serial monitor first.</div>
+
+<section>
+  <h2>What to do</h2>
+  <ol>
+    <li>Install the test on at least 3 boards: the Arduino sketch <b>SketchArduino/GatewayTest</b>, or the MicroPython
+      version (<b>MicroPython/GatewayTest/README.md</b>). Both kinds work together. Power them all.</li>
+    <li>Connect to one board: it becomes the master. The others appear in the list within 2 seconds.</li>
+    <li>Run these tests, 1 minute each:
+      a C++ master by USB, the same by BLE, then a MicroPython master by USB and by BLE.</li>
+    <li>With one of the BLE masters, choose 10 minutes and minimize Chrome after 1 minute: Chrome slows down hidden pages
+      after about 5 minutes, and we need to know if the link holds.</li>
+    <li><b>Copy report</b> and paste it in the chat.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>1. Connection</h2>
+  <button id="usbBtn">Connect by USB</button>
+  <button id="bleBtn">Connect by BLE</button>
+  <button id="closeBtn" disabled>Disconnect</button>
+  <button id="exitBtn" disabled title="Only for a MicroPython master: gives the USB port back to the console (115200 baud)">MicroPython: back to the console</button>
+  <div id="linkInfo">Not connected.</div>
+  <table id="nodes" hidden></table>
+</section>
+
+<section>
+  <h2>2. Test</h2>
+  <label>Duration <select id="duration"><option value="60">1 minute</option><option value="180">3 minutes</option><option value="600">10 minutes</option></select></label>
+  <label>Ping every <input id="pingMs" type="number" min="8" max="1000" value="20"> ms</label>
+  <label>Ping size <input id="size" type="number" min="11" max="200" value="16"> bytes</label>
+  <label>Input stream every <input id="streamMs" type="number" min="0" max="1000" value="20"> ms</label>
+  <label>Stream size <input id="streamSize" type="number" min="4" max="200" value="16"> bytes</label>
+  <label title="A timer in a worker is not slowed down when the page is hidden"><input id="worker" type="checkbox" checked> Timer in a worker</label>
+  <div style="margin-top:8px">
+    <label>Note <input id="note" type="text" size="34" placeholder="for example: boards 5 m apart"></label>
+    <button id="startBtn" disabled>Start</button>
+    <button id="stopBtn" disabled>Stop</button>
+    <progress id="progress" max="1" value="0"></progress> <span id="progressText" class="muted"></span>
+  </div>
+</section>
+
+<section>
+  <h2>3. Results</h2>
+  <button id="copyBtn" disabled>Copy report</button> <span id="copyMsg" class="muted"></span>
+  <div id="results" class="muted">No test yet.</div>
+</section>
+
+<section>
+  <h2>Log</h2>
+  <pre id="log"></pre>
+</section>
+
+<script type="module">
+import { usbEncode, UsbReader, splitFrames } from "./device/gatewayProtocol.js";
+import { GatewayTest, verdict, runToText } from "./gateway-test.js";
+
+const USB_BAUD = 460800;
+const SERVICE = "7a0f0001-4c42-4777-8a01-476174657761";
+const CHAR_RX = "7a0f0002-4c42-4777-8a01-476174657761";
+const CHAR_TX = "7a0f0003-4c42-4777-8a01-476174657761";
+const HELLO_TIMEOUT_MS = 9000;   // a MicroPython board that restarts when the port opens needs about 4 s
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const logLines = [];
+function log(text) {
+  logLines.push(`${new Date().toLocaleTimeString("en-GB")}  ${text}`);
+  $("log").textContent = logLines.slice(-300).join("\n");
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+let link = null, test = null, runs = [], aliveTimer = null, running = null;
+
+// ---------------- Links: { write(frames) -> false when busy, close() } ----------------
+
+// Sends one packet at a time; the frames given meanwhile go together in the next one
+class Sender {
+  constructor(sendPacket, pack, onError) { Object.assign(this, { sendPacket, pack, onError, queue: [], busy: false }); }
+  write(frames) {
+    if (this.queue.length > 60) return false;
+    this.queue.push(...frames);
+    this.pump();
+    return true;
+  }
+  async pump() {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      while (this.queue.length) await this.sendPacket(this.pack(this.queue));
+    } catch (e) { this.queue = []; this.onError(e); }
+    this.busy = false;
+  }
+}
+const join = (list) => { const out = new Uint8Array(list.reduce((n, a) => n + a.length, 0)); let o = 0; for (const a of list) { out.set(a, o); o += a.length; } return out; };
+
+async function openUsb(onFrame, onLost) {
+  const port = await navigator.serial.requestPort();
+  await port.open({ baudRate: USB_BAUD, bufferSize: 4096 });
+  let closing = false;
+  const lost = (e) => { if (!closing) onLost(e); };
+  const reader = port.readable.getReader(), writer = port.writable.getWriter();
+  const usb = new UsbReader(onFrame);
+  const reading = (async () => {
+    try {
+      for (;;) { const { value, done } = await reader.read(); if (done) break; if (value) usb.push(value); }
+    } catch (e) { lost(e); }
+  })();
+  const sender = new Sender(p => writer.write(p), q => join(q.splice(0).map(usbEncode)), lost);
+  return {
+    write: (f) => sender.write(f),
+    get bad() { return usb.bad; },
+    async close() {
+      closing = true;
+      try { await reader.cancel(); } catch {}
+      await reading;
+      try { reader.releaseLock(); } catch {}
+      try { writer.releaseLock(); } catch {}
+      try { await port.close(); } catch {}
+    }
+  };
+}
+
+async function openBle(onFrame, onLost) {
+  const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }, { namePrefix: "GwTest" }], optionalServices: [SERVICE] });
+  let closing = false;
+  const lost = (e) => { if (!closing) onLost(e); };
+  const onDisc = () => lost(new Error("BLE disconnected"));
+  device.addEventListener("gattserverdisconnected", onDisc);
+  const close = async () => {
+    closing = true;
+    device.removeEventListener("gattserverdisconnected", onDisc);
+    try { device.gatt.disconnect(); } catch {}
+  };
+  try {
+    const gatt = await device.gatt.connect();
+    const service = await gatt.getPrimaryService(SERVICE);
+    const rx = await service.getCharacteristic(CHAR_RX), tx = await service.getCharacteristic(CHAR_TX);
+    tx.addEventListener("characteristicvaluechanged", (e) => {
+      const v = e.target.value;
+      for (const f of splitFrames(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))) onFrame(f);
+    });
+    await tx.startNotifications();
+    const pack = (q) => {   // as many whole frames as fit in one write
+      const list = [q.shift()];
+      let n = list[0].length;
+      while (q.length && n + q[0].length <= 240) { n += q[0].length; list.push(q.shift()); }
+      return join(list);
+    };
+    const sender = new Sender(p => rx.writeValueWithoutResponse(p), pack, lost);
+    return { write: (f) => sender.write(f), bad: 0, close };
+  } catch (e) { await close(); throw e; }
+}
+
+// ---------------- Connection ----------------
+async function connect(kind) {
+  if (link) return;
+  $("usbBtn").disabled = $("bleBtn").disabled = true;
+  $("linkInfo").textContent = "Connecting...";
+  let engine = null;
+  const lost = async (e) => { log(`Link lost: ${e?.message || e}`); await disconnect(); };
+  try {
+    const opened = await (kind === "USB" ? openUsb : openBle)(f => engine?.onFrame(f), lost);
+    link = opened;
+    engine = test = new GatewayTest({ send: f => opened.write(f), onChange: showNodes, log });
+    engine.hidden = document.hidden;
+    const answer = new Promise(r => { engine.welcome = r; });
+    const until = performance.now() + HELLO_TIMEOUT_MS;
+    let ok = false;
+    while (!ok && link === opened && performance.now() < until) {
+      engine.hello();
+      ok = await Promise.race([answer.then(() => true), new Promise(r => setTimeout(() => r(false), 500))]);
+    }
+    if (link !== opened) return;
+    if (!ok) throw new Error("no answer. Is the test installed on this board? On an ESP32-S3, C++ version, use the connector marked UART / COM.");
+    engine.welcome = null;
+    const m = engine.master;
+    log(`Connected by ${kind}: ${m.id}, ${m.kind}, ${m.board}, test version ${m.version}`);
+    aliveTimer = setInterval(() => { if (!running) test?.alive(); }, 1000);
+    $("startBtn").disabled = false;
+    $("exitBtn").disabled = m.kind !== "MicroPython";
+  } catch (e) {
+    if (e?.name !== "NotFoundError") log(`Connection failed: ${e?.message || e}`);
+    await disconnect();
+    return;
+  }
+  $("closeBtn").disabled = false;
+  showNodes();
+}
+
+async function disconnect() {
+  const old = link;
+  link = null;
+  clearInterval(aliveTimer);
+  if (running) await finish("link closed");
+  test = null;
+  await old?.close();
+  $("usbBtn").disabled = !navigator.serial;
+  $("bleBtn").disabled = !navigator.bluetooth;
+  for (const id of ["closeBtn", "startBtn", "exitBtn", "stopBtn"]) $(id).disabled = true;
+  $("linkInfo").textContent = "Not connected.";
+  $("nodes").hidden = true;
+}
+
+function showNodes() {
+  if (!test?.master) return;
+  const m = test.master;
+  $("linkInfo").innerHTML = `Master <b>${esc(m.id)}</b> by ${esc(m.link)}, ${test.present().length} gateway(s) present`;
+  $("nodes").hidden = false;
+  $("nodes").innerHTML = "<tr><th>Gateway</th><th>Firmware</th><th>Board</th><th>Role</th><th>Signal</th></tr>" +
+    [...test.nodes.values()].map(n => `<tr class="${n.present ? "" : "gone"}"><td>${esc(n.id)}</td><td>${esc(n.kind)}</td><td>${esc(n.board)}</td>` +
+      `<td>${n.isMaster ? "master" : n.present ? "member" : "lost"}</td><td>${n.rssi ? `${n.rssi} dBm` : "-"}</td></tr>`).join("");
+}
+
+// ---------------- Run ----------------
+function startTimer(useWorker, fn) {
+  if (!useWorker) { const t = setInterval(fn, 4); return () => clearInterval(t); }
+  const url = URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 4)"], { type: "text/javascript" }));
+  const w = new Worker(url);
+  w.onmessage = fn;
+  return () => { w.terminate(); URL.revokeObjectURL(url); };
+}
+const num = (id) => { const e = $(id); return Math.max(+e.min, Math.min(+e.max, Math.round(+e.value) || +e.min)); };
+
+function start() {
+  if (!test || running) return;
+  const opts = { pingMs: num("pingMs"), size: num("size"), streamMs: num("streamMs"), streamSize: num("streamSize") };
+  const useWorker = $("worker").checked;
+  const total = +$("duration").value * 1000;
+  const label = [$("note").value.trim(), useWorker ? "" : "page timer"].filter(Boolean).join(", ");
+  test.start(opts);
+  const t0 = performance.now();
+  running = { label, stopTimer: null };
+  running.stopTimer = startTimer(useWorker, () => {
+    if (!running) return;
+    test.tick();
+    const t = performance.now() - t0;
+    if (t >= total) { finish(); return; }
+    const s = Math.floor(t / 1000);
+    if (s !== running.shown) {
+      running.shown = s;
+      $("progress").value = t / total;
+      $("progressText").textContent = `${s} s of ${total / 1000} s`;
+    }
+  });
+  $("startBtn").disabled = true;
+  $("stopBtn").disabled = false;
+  log(`Test started: ${total / 1000} s, ${test.present().length} gateway(s)`);
+}
+
+async function finish(why = "") {
+  const r = running, t = test;
+  if (!r || r.ending) return;
+  r.ending = true;
+  r.stopTimer();
+  t.stop();
+  $("stopBtn").disabled = true;
+  if (link) {
+    for (let i = 0; i < 6 && t.askStats(); i++) await new Promise(res => setTimeout(res, 250));
+    if (link) t.stopStream();
+  }
+  const res = t.result([r.label, why].filter(Boolean).join(", "));
+  runs.push(res);
+  running = null;
+  $("progress").value = 0;
+  $("progressText").textContent = "";
+  $("startBtn").disabled = !link;
+  log(`Test finished${why ? ` (${why})` : ""}: ${verdict(res).text}`);
+  showResults();
+}
+
+function showResults() {
+  const f = (v) => (v === null || v === undefined ? "-" : v.toFixed(1));
+  $("copyBtn").disabled = !runs.length;
+  $("results").className = "";
+  $("results").innerHTML = runs.map((r, i) => {
+    const v = verdict(r);
+    return `<h3>Run ${i + 1}: master ${esc(r.master?.kind)} ${esc(r.master?.board)} by ${esc(r.master?.link)}${r.label ? ` (${esc(r.label)})` : ""}</h3>` +
+      `<div class="${v.ok ? "good" : "bad"}">${esc(v.text)}</div>` +
+      "<table><tr><th>Gateway</th><th>Window</th><th>Pings</th><th>Lost</th><th>Median ms</th><th>99 % under ms</th><th>Longest ms</th>" +
+      "<th>Radio median ms</th><th>Stream lost</th><th>Longest silence ms</th><th>Board's longest pause ms</th></tr>" +
+      r.rows.map(x => `<tr><td>${esc(x.id)} ${esc(x.kind)}${x.master ? " (master)" : ""}</td><td>${x.seg}</td><td>${x.sent}</td><td>${x.lostPct.toFixed(2)} %</td>` +
+        `<td>${f(x.p50)}</td><td>${f(x.p99)}</td><td>${f(x.max)}</td><td>${x.master ? "-" : f(x.radioP50)}</td>` +
+        `<td>${x.streamPct === null ? "-" : x.streamPct.toFixed(2) + " %"}</td><td>${f(x.streamGap)}</td><td>${x.stats ? f(x.stats.loopMs) : "-"}</td></tr>`).join("") +
+      "</table>";
+  }).reverse().join("");
+}
+
+$("usbBtn").onclick = () => connect("USB");
+$("bleBtn").onclick = () => connect("BLE");
+$("closeBtn").onclick = () => { log("Disconnected"); disconnect(); };
+$("exitBtn").onclick = async () => {
+  test?.exitToConsole();
+  await new Promise(r => setTimeout(r, 200));
+  log("The board is back in the MicroPython console (press RESET to start the test again)");
+  disconnect();
+};
+$("startBtn").onclick = start;
+$("stopBtn").onclick = () => finish("stopped by hand");
+$("copyBtn").onclick = async () => {
+  const text = `Gateway test report, ${new Date().toISOString().slice(0, 16)}, ${navigator.userAgent.match(/Chrome\/\d+/)?.[0] || "?"}, ${navigator.platform}\n\n` +
+    runs.map((r, i) => runToText(r, i + 1)).join("\n\n") + "\n\nLog:\n" + logLines.slice(-60).join("\n");
+  try { await navigator.clipboard.writeText(text); $("copyMsg").textContent = "Copied: paste it in the chat."; }
+  catch { $("log").textContent = text; $("copyMsg").textContent = "Copy refused: the report is in the Log, copy it from there."; }
+};
+document.addEventListener("visibilitychange", () => {
+  if (test) test.hidden = document.hidden;
+  if (running) log(document.hidden ? "Window hidden" : "Window visible");
+});
+
+if (!navigator.serial) $("usbBtn").disabled = true;
+if (!navigator.bluetooth) $("bleBtn").disabled = true;
+if (!navigator.serial || !navigator.bluetooth) log("Use Chrome or Edge on a computer: Web Serial or Web Bluetooth is missing here.");
+</script>
+</body>
+</html>

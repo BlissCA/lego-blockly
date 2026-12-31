@@ -1,0 +1,308 @@
+# LEGO Blockly gateways V3 (Interface A and B over ESP-NOW): plan
+
+Status: design discussed with the owner on 2026-12-30. Phase 0 (measuring tools, C++ and MicroPython) built the same day,
+checked in simulation only, not yet run on real boards. Timing figures are targets or estimates
+until phase 0 measures them. "Owner" marks a decision; the rest is a proposal.
+
+Goal: several Interface A and Interface B gateways (ESP32) controlled through **one** USB or BLE connection. The gateway
+connected to the PC passes the data to the others by ESP-NOW.
+
+```
+                         ESP-NOW     +--> gateway LegoA2 --- Interface A
+PC (Chrome) == USB/BLE ==> gateway --+
+                           LegoA1    +--> gateway LegoB1 --- Interface B
+                           |
+                           Interface A
+```
+
+## 1. Words used here
+
+| Word | Meaning |
+|---|---|
+| Gateway | one ESP32 with one LEGO interface (A or B) |
+| Master | the gateway connected to the PC. It is a **role for the time of the connection**, not a kind of gateway: any gateway of the group can be it |
+| Group | the gateways that work together ("Train"). Its ID and name are saved in each member; it does not depend on the PC or on which gateway is the master |
+| Node | a gateway's number (1, 2, 3...) in the protocol, given by the master |
+
+## 2. Owner's decisions (2026-12-30)
+
+1. New drivers beside the existing ones; V2 and the current Interface B driver stay as they are.
+2. Data on change, kept in an IO table that the blocks read. Fast inputs, counters and analog values must stay quick.
+3. USB and BLE both supported.
+4. The same sketch in every gateway.
+5. Interface A and Interface B gateways can be mixed. One gateway serves A **or** B, not both at once.
+6. One compact, standard protocol between app and master.
+7. Automatic detection, simple setup, names that can be changed.
+8. The existing blocks are kept.
+9. Boards: ESP-WROOM-32 and ESP32-S3; ESP32-C3 if it is good enough.
+10. No TC Logo legacy mode in V3 (the V6 sketch keeps it).
+11. A lost gateway stops the program, unless the device is optional (as today).
+12. Pairing: a click on **Add** is enough, no button press on the gateway.
+13. Phase 0 measures both a C++ and a MicroPython gateway.
+14. The autonomous gateway (section 9) is part of the plan, as a later phase.
+
+## 3. Protocol (version 1)
+
+### 3.1 Principles
+
+- **State** (inputs, outputs): always the full value, never "+1". The newest replaces the oldest, so a lost message is
+  repaired by the next one. Not acknowledged.
+- **Event** (PF IR, VLL, "on for", settings): done exactly once: sequence number, acknowledgement, repeated if there is
+  no answer; a gateway that gets the same event twice acknowledges it again but does not redo it.
+- The same frames on USB, BLE and ESP-NOW: the master forwards them without decoding A or B data.
+
+### 3.2 Frame
+
+| Byte | Content |
+|---|---|
+| 0 | type |
+| 1 | node: 0 = the link / master itself, 1...n = a gateway, 0xFF = all |
+| 2-3 | sequence number (16 bits, low byte first) |
+| 4 | data length |
+| 5... | data (numbers low byte first) |
+
+| Link | Around the frame |
+|---|---|
+| USB | frame + CRC-16, COBS-encoded, ended by 0x00. Finds its place again after an error, and ignores the ESP32 boot text |
+| BLE | one or more frames per write / notification (BLE has its own error check) |
+| ESP-NOW | `'L' 'G'`, protocol version, group ID (4 bytes), then one or more frames, 250 bytes at most |
+
+### 3.3 Messages
+
+| Type | Direction | Name | Content |
+|---|---|---|---|
+| 0x01 | app -> master | HELLO | protocol version, app session number |
+| 0x81 | master -> app | WELCOME | protocol version, firmware, board ID, group ID and name |
+| 0x02 | app -> master | ALIVE | sent when nothing else was sent for 1 s |
+| 0x82 | master -> app | NODE | a gateway appeared, changed or was lost: see 3.4 |
+| 0x10 | app -> gateway | OUT | all the outputs of one gateway: see 3.5 |
+| 0x90 | gateway -> app | IN | the inputs that changed, or all of them: see 3.5 |
+| 0x91 | gateway -> app | OUT_NOW | outputs as really applied (full refresh only) |
+| 0x11 | app -> gateway | EVENT | event code + parameters |
+| 0x92 | gateway -> app | ACK | sequence number of the event, result: received / done / cancelled / error |
+| 0x12 | app -> all | STOP | all outputs off, VLL and timers cancelled |
+| 0x20 | app -> gateway | CONFIG | add, release, rename, identify, interface type, channel, analog deadband |
+| 0x9F | gateway -> app | LOG | text for the console |
+| 0x30-0x3F, 0xB0-0xBF | both | reserved | local programs and messages between gateways (section 9) |
+
+### 3.4 NODE: the description of a gateway
+
+Node number, board ID (last 3 bytes of the Bluetooth MAC, the same ID as the V6 sketch), state (`in the group`, `new`,
+`in another group`, `lost`), interface type (A / B), interface answering or not (B), board type, firmware, start number
+(changes at each restart), radio signal, name, group name.
+
+A new kind of device later = a new interface type; the frame does not change.
+
+### 3.5 IO data
+
+| | Interface A | Interface B |
+|---|---|---|
+| OUT | 6 bytes, PWM 0-255 | 8 bytes, one per output: mode (off / on / float / timed), direction, power 0-7 |
+| IN: start | flags (standby), mask of the inputs that follow | flags (standby, red stop button), mask of the inputs that follow |
+| IN: per input | state, edges (16 bits), "on" count (16 bits) = 5 bytes | raw word (value + state), rotation (16 bits, signed), "on" count (16 bits) = 6 bytes |
+| Events | PF IR single, PF IR combo | on for, VLL send, VLL cancel |
+
+- Rotation and counts are running totals that wrap around; the driver adds the difference. "Reset" blocks only change an
+  offset in the driver. After a gateway restart (new start number) the driver takes a new reference: no jump.
+- "Reverse" is worked out in the driver, which sends the resulting direction. This also fixes the current driver, where
+  `on left`, `reverse`, `on left` skips the last command.
+- Mode `timed` = the output is held by an event (on for, VLL): the OUT refresh does not disturb it; off at the end.
+
+### 3.6 When data is sent
+
+| Data | Sent |
+|---|---|
+| Digital input | at once |
+| Rotation, counts | on change, at most every 10 ms |
+| Analog value (B) | on change beyond the deadband, at most every 20 ms (Interface B itself sends about 50 packets/s) |
+| Outputs | at once; several changes waiting = one message with the newest values |
+| Full refresh gateway -> app | every 500 ms |
+| Full refresh app -> master | every 1 s |
+| Full refresh master -> gateways | every 200 ms |
+
+The gateway samples Interface A inputs at 1 kHz or more and counts by itself, so a short pulse is not lost between
+messages. The master puts the frames of several gateways in the same USB / BLE transfer.
+
+### 3.7 Losses and safety
+
+| Case | What happens |
+|---|---|
+| No message from the app for 3 s, or the USB / BLE link closed | the master tells all gateways: outputs off |
+| A gateway hears no master for 1 s | outputs off (standby); restored when the master is back |
+| The master hears no gateway for 3 s | NODE `lost`: `handleDeviceLost` for that device only |
+| A gateway restarted | outputs stay off until the program sends a new command |
+| The master is lost | all its devices are lost |
+| STOP | STOP frame sent 3 times to all, acknowledged by each gateway |
+
+The 1 s app refresh and 3 s limit allow for Chrome slowing the timers of a hidden page (to be tested in phase 0).
+
+## 4. Groups and pairing
+
+- **First connection:** the gateway works alone at once, nothing to set up. The first **Add** creates the group (random
+  ID, name asked, default "Gateways1") and saves it in both gateways.
+- **New gateways:** a gateway without a group announces itself about once per second on channels 1, 6 and 11. The master
+  tells the app: it appears in the Devices list in 1-3 s, also while a program runs.
+- **Known gateways:** a member powered on later joins its master by itself, no click.
+- **Two apps, two groups:** a master only talks to its own group. A new gateway shows in both apps; the first **Add** gets
+  it. A gateway of another group shows as "in use by Crane", without Add (only if it is heard on the same channel).
+- **Two apps, the same group:** the second connection is refused: "This group is already controlled by another app".
+- **Leaving:** **Release** in the app; without that app, hold the gateway's BOOT button for 5 s while it runs.
+- **Channel:** 1 by default for a group; can be changed in the group's settings.
+- No encryption at first: the group ID prevents mistakes, not attacks.
+
+## 5. In the app
+
+### 5.1 Connect list
+
+Two entries (owner's wording), because Chrome uses a different picker for each (same choice as the NXT):
+
+- `Interface A/B Gateway (USB)`
+- `Interface A/B Gateway (BLE)`
+
+The word "master" is not used there: you may connect to any gateway of the group, and it becomes the master. The old
+entries stay ("Interface A + PF IR" could become "Interface A + PF IR (V2)").
+
+### 5.2 Devices list
+
+A connection gets a **group row**, with its gateways under it:
+
+```
+ Devices
+ +--------------------------------------------+
+ | # Train - USB, 3 of 4 connected            |   group row
+ |    # LegoA1 - Connected (USB)              |   the master: the gateway the PC is connected to
+ |    # LegoA2 - Connected                    |
+ |    # LegoB1 - Connected                    |
+ |    o LegoA3 - not connected                |   grey: switched off or out of range
+ |    + New: Interface A  3F2A1C       [Add]  |
+ +--------------------------------------------+
+ [Connect] [Disconnect] [Connect all] [Gateway...]
+```
+
+The master is an ordinary device too (its own Interface A or B). The group row is not a device: it is never offered in
+the blocks. Before the first Add its text is "Gateway - USB".
+
+### 5.3 Where the commands are
+
+| Command | Where |
+|---|---|
+| Add | button on the "New" row |
+| Identify, Rename, Release, Interface type (Auto / A / B) | **Gateway...** button under the list, or right-click on the gateway |
+| Rename the group, channel | the same button with the group row selected |
+| Connect / Disconnect | the existing buttons |
+
+- **Gateway...** is only enabled when a V3 row is selected; it opens a small dialog.
+- Identify is also in the "New" row's right-click menu, to see which one it is before adding it.
+- Disconnect on one gateway: its outputs go off and it turns grey; the others go on. This also holds for the master's own
+  interface: the link stays open. Disconnect on the group row closes the link.
+- Rename, Release and Add are refused while a program runs.
+- The panel rebuilds its rows only when the names change (`refreshDevicesPanel`): keep that rule, now with the "New"
+  rows, otherwise the buttons get no click. Today a right-click on a grey row = forget: for V3 rows it becomes a menu.
+
+### 5.4 Names
+
+- Default names stay `LegoA1`, `LegoB1`...: old projects find their device. The board ID shows in the tooltip and dialog.
+- The name is saved in the gateway, so it is the same on another PC.
+- **Free names need a change:** `getLegoADropdown` / `getLegoBDropdown` filter on names starting with "LegoA" / "LegoB".
+  They must also accept the V3 classes, or a gateway called "Crane" would not show in the blocks.
+- Rename changes the name in the blocks of the open program too.
+- The project saves name + board ID. If the same board has another name when the project is loaded, the app offers to
+  update the blocks.
+- Name already used in the app (two groups with a LegoA1): the second gets the next free name for this session.
+
+## 6. Existing blocks
+
+| Blocks | V3 |
+|---|---|
+| `legoa2_*`, PF IR (`legopf_*`) | unchanged: the driver has the same methods (`inputOn`, `getRot`, `getCountOn`, `outPwm`, `outCombo`, `portsOff`, `pf_Single`, `pf_Combo`...) |
+| `legoa_*` (V1) | the driver also gets the old names (`outOn`, `comboL`, `pwm`...); check each against the V1 driver |
+| Interface B | unchanged: same methods as `LegoInterfaceB` |
+| VLL | `sendVLL` still ends when the sending ends and returns `{ sent, total, cancelled }`; the blocks write `vllPreambleMs` / `vllUnitMs` directly, so these stay properties |
+| Optional / connected? | unchanged, they work by device name |
+
+No new block is needed at first.
+
+## 7. The gateway sketch
+
+One sketch, `SketchArduino/LegoGateway/`, with one pin map per board in a header.
+
+- **Interface type:** `Auto` at first: A, but it regularly tries the Interface B handshake; an answer makes it B, and this
+  is saved. Interface A cannot be detected (no answer possible). The type can be forced in the app.
+- **Interface A pins (WROOM-32):** as the V6 sketch: outputs 13, 12, 14, 27, 26, 25; inputs 33, 32; IR 4.
+- **Interface B pins (WROOM-32):** a hardware serial port on 16 / 17 (not on WROVER boards), through an RS-232 converter
+  (MAX3232, supplied with 3.3 V): Interface B uses RS-232 levels, which would damage the ESP32. The gateway replaces the PC on the cable.
+- **Interface B side:** 9600 baud, handshake, keep-alive about every 2 s and the 19-byte packets are done in the gateway,
+  with a check of the packets (the current driver only counts 19 bytes and has no way to find its place again).
+- **VLL:** timed by the ESP32 instead of the browser.
+- **BLE:** NimBLE, own service, manufacturer data `FF FF 'L' 'B' 'g' 'w'` for the picker filter (as ESP32io), 7.5-15 ms
+  connection interval asked. A gateway that already has a master does not advertise.
+- **Boards:** the C3 has one core and just enough PWM channels (6). USB master or member first; BLE master only if
+  phase 0 shows it is good enough.
+
+## 8. App files
+
+- `device/gatewayProtocol.js` (frames done, for phase 0): frames, COBS, CRC, message layouts; no serial, no BLE, no DOM (testable without hardware).
+- `device/gatewayLink.js`: USB and BLE links.
+- `device/DeviceLegoGateway.js`: the connection: nodes, refresh, acknowledgements, group commands.
+- `device/DeviceLegoA_v3.js`, `device/DeviceLegoB_v3.js`: IO table + the methods of the blocks.
+- `deviceManager.js`, `main.js`, `index.html`, `styles.css`, `service-worker.js`: usual checklist of CLAUDE.md, plus:
+  devices that share one link, group rows, reconnecting through any gateway of the group.
+
+## 9. Autonomous gateway (later phase)
+
+Interface A or B used like an RCX or NXT: direct commands from the app, **or** a program stored in the gateway that runs
+without the PC.
+
+- **Language:** MicroPython on the ESP32 (ESP-NOW, PWM and infrared timing are built in). The owner already wrote a
+  MicroPython driver for Interface B: a good base, and a reference for the Interface B phase.
+- **Role:** the local program takes the master role. It controls its own interface and the other gateways of its group,
+  which may be C++ or MicroPython: the protocol is the same.
+- **Messages:** gateways can send messages to each other by ESP-NOW, like the RCX by infrared.
+- **Start / stop:** button, power-up (optional), or the app. A program error or STOP = all outputs off. When the app
+  connects while a program runs, it shows it and can stop it before taking control.
+- **In Lego Blockly**, not a separate IDE: a choice "Run on PC" / "Download to gateway". Blockly generates Python for the
+  standard blocks; the Interface A / B blocks get Python generators. Tasks and waits become `asyncio`. Blocks that need
+  the PC (HMI, hubs, gamepads...) are refused with a clear message. The programs are stored apart from the firmware.
+
+**One firmware or two?** Decided after phase 0:
+
+| Phase 0 result for MicroPython | Choice |
+|---|---|
+| within the targets on WROOM-32 and S3, as member and as master | one MicroPython firmware for everything |
+| too slow or irregular | C++ for the gateway, MicroPython for the autonomous version, same protocol |
+
+**Installation (both cases):** a web page with an Install button (ESP Web Tools, Chrome, Web Serial). The user downloads
+nothing else: MicroPython and the gateway modules are one firmware (frozen modules), built automatically on GitHub. The
+firmware is written in parts, not as one merged file, so that an update keeps the name and the group. USB is shared with
+the MicroPython console: keep a way back to it (BOOT held after a reset).
+
+## 10. Phases
+
+Owner's hardware: many ESP-WROOM-32, a few ESP32-S3, one real Interface A, one real Interface B, MAX3232 converters.
+No C3 mentioned: C3 support waits until there is one to test. The other gateways of a test group are bare boards (a wire
+from an input to GND = sensor, an LED with its resistor on an output = lamp).
+
+0. **Measurements** (tools built): `gateway-test.html` + `gateway-test.js`, with the sketch `SketchArduino/GatewayTest/` or
+   `MicroPython/GatewayTest/` (install: its README) in every board. No LEGO interface needed. Measures the round trip, lost
+   pings, a stream of inputs, the longest pause of each board, and the effect of a hidden page. To try: C++ and
+   MicroPython as master, by USB and by BLE, WROOM-32 and S3, 3 boards then 5 or more.
+   Targets: 99 % of round trips under 15 ms by USB and under 50 ms by BLE; at most 1 % of pings lost (the test never
+   repeats a message); no silence longer than 200 ms.
+   Known before measuring: a MicroPython gateway cannot ask Windows for a shorter BLE connection interval (no such
+   function), the C++ one can.
+1. **One Interface A gateway by USB:** protocol, drivers, existing A blocks, STOP, loss, reconnect.
+2. **ESP-NOW:** several gateways, Add / Release / Rename / Identify, group rows.
+3. **BLE link.**
+4. **Interface B:** handshake, inputs, outputs, on for, VLL; mixed A + B group.
+5. **Finish:** two groups side by side, channel setting, README, firmware instructions.
+6. **Installation page** (section 9).
+7. **Autonomous gateway** (section 9): Python generators, download, start / stop, messages between gateways.
+8. **Later, if wanted:** ESP32io boards as members, A and B on the same gateway.
+
+If phase 0 shows a BLE master is not good enough: USB master only, and BLE for a gateway used alone.
+
+## 11. Still open
+
+- Pins for the S3 and the C3.
+- USB speed: 460800 baud proposed; to be tried with the USB chips of the owner's boards.
+- Identify LED: the pin differs per board, some boards have none.
