@@ -1,8 +1,7 @@
 # LEGO Blockly gateways V3 (Interface A and B over ESP-NOW): plan
 
 Status: design discussed with the owner on 2026-12-30. Phase 0 (measuring tools, C++ and MicroPython) built the same day,
-checked in simulation only, not yet run on real boards. Timing figures are targets or estimates
-until phase 0 measures them. "Owner" marks a decision; the rest is a proposal.
+the C++ version measured on real boards (section 10, phase 0), the MicroPython version not yet. "Owner" marks a decision; the rest is a proposal.
 
 Goal: several Interface A and Interface B gateways (ESP32) controlled through **one** USB or BLE connection. The gateway
 connected to the PC passes the data to the others by ESP-NOW.
@@ -19,7 +18,8 @@ PC (Chrome) == USB/BLE ==> gateway --+
 
 | Word | Meaning |
 |---|---|
-| Gateway | one ESP32 with one LEGO interface (A or B) |
+| Gateway | one ESP32 with one LEGO interface (A or B), or none (a bridge) |
+| Bridge | a gateway without LEGO interface, connected to the PC by USB: it only passes the data to the others (the owner's usual setup) |
 | Master | the gateway connected to the PC. It is a **role for the time of the connection**, not a kind of gateway: any gateway of the group can be it |
 | Group | the gateways that work together ("Train"). Its ID and name are saved in each member; it does not depend on the PC or on which gateway is the master |
 | Node | a gateway's number (1, 2, 3...) in the protocol, given by the master |
@@ -40,6 +40,9 @@ PC (Chrome) == USB/BLE ==> gateway --+
 12. Pairing: a click on **Add** is enough, no button press on the gateway.
 13. Phase 0 measures both a C++ and a MicroPython gateway.
 14. The autonomous gateway (section 9) is part of the plan, as a later phase.
+15. Usual setup: a **bridge** on USB, and all the Interface A / B gateways remote, by ESP-NOW. BLE is for special cases
+    (for example an Android phone), not the recommended link.
+16. Targets, C++ and MicroPython: 99 % of the round trips under 25 ms by USB, 120 ms by BLE.
 
 ## 3. Protocol (version 1)
 
@@ -182,12 +185,17 @@ A connection gets a **group row**, with its gateways under it:
 The master is an ordinary device too (its own Interface A or B). The group row is not a device: it is never offered in
 the blocks. Before the first Add its text is "Gateway - USB".
 
+**Bridge:** the gateway connected to the PC is not added by itself; it is offered with [Add] like the others. Add the
+remote gateways only, and it stays a bridge: no setting to make, no device "LegoA" that does not exist in the blocks. The
+group row then shows "Train - USB bridge". The bridge keeps the group ID, so it works again after a restart, and
+**Gateway...** on the group row can still add its interface later. Any other member can replace a broken bridge.
+
 ### 5.3 Where the commands are
 
 | Command | Where |
 |---|---|
 | Add | button on the "New" row |
-| Identify, Rename, Release, Interface type (Auto / A / B) | **Gateway...** button under the list, or right-click on the gateway |
+| Identify, Rename, Release, Interface type (Auto / A / B / none) | **Gateway...** button under the list, or right-click on the gateway |
 | Rename the group, channel | the same button with the group row selected |
 | Connect / Disconnect | the existing buttons |
 
@@ -227,7 +235,8 @@ No new block is needed at first.
 One sketch, `SketchArduino/LegoGateway/`, with one pin map per board in a header.
 
 - **Interface type:** `Auto` at first: A, but it regularly tries the Interface B handshake; an answer makes it B, and this
-  is saved. Interface A cannot be detected (no answer possible). The type can be forced in the app.
+  is saved. Interface A cannot be detected (no answer possible). The type can be forced in the app. A bridge has the type
+  `none`: it leaves the interface pins alone.
 - **Interface A pins (WROOM-32):** as the V6 sketch: outputs 13, 12, 14, 27, 26, 25; inputs 33, 32; IR 4.
 - **Interface B pins (WROOM-32):** a hardware serial port on 16 / 17 (not on WROVER boards), through an RS-232 converter
   (MAX3232, supplied with 3.3 V): Interface B uses RS-232 levels, which would damage the ESP32. The gateway replaces the PC on the cable.
@@ -237,7 +246,7 @@ One sketch, `SketchArduino/LegoGateway/`, with one pin map per board in a header
 - **BLE:** NimBLE, own service, manufacturer data `FF FF 'L' 'B' 'g' 'w'` for the picker filter (as ESP32io), 7.5-15 ms
   connection interval asked. A gateway that already has a master does not advertise.
 - **Boards:** the C3 has one core and just enough PWM channels (6). USB master or member first; BLE master only if
-  phase 0 shows it is good enough.
+  phase 0 shows it is good enough. A small C3 or S3 board would suit a bridge (no interface pins needed).
 
 ## 8. App files
 
@@ -286,8 +295,8 @@ from an input to GND = sensor, an LED with its resistor on an output = lamp).
    `MicroPython/GatewayTest/` (install: its README) in every board. No LEGO interface needed. Measures the round trip, lost
    pings, a stream of inputs, the longest pause of each board, and the effect of a hidden page. To try: C++ and
    MicroPython as master, by USB and by BLE, WROOM-32 and S3, 3 boards then 5 or more.
-   Targets: 99 % of round trips under 15 ms by USB and under 50 ms by BLE; at most 1 % of pings lost (the test never
-   repeats a message); no silence longer than 200 ms.
+   Targets (first guess: 15 / 50 ms): 99 % of round trips under 25 ms by USB and 120 ms by BLE; at most 1 % of pings lost (the test never
+   repeats a message); no silence longer than 200 ms by USB, 300 ms by BLE.
    Known before measuring: a MicroPython gateway cannot ask Windows for a shorter BLE connection interval (no such
    function), the C++ one can.
    First measurements (2026-12-30, version 1, C++, 3 WROOM-32 + 1 S3): USB alone 5 ms, never a lost ping. Radio with a
@@ -296,7 +305,16 @@ from an input to GND = sensor, an LED with its resistor on an output = lamp).
    (it still received).
    Version 2 of the sketch: one packet at a time (waits for the confirmation), frames for one gateway grouped in a
    packet, radio restarted after 0.3 s without confirmation, radio speed 1 / 6 / 24 Mbit/s, and unused Bluetooth off
-   (to see if sharing the radio with Bluetooth causes the slow 1 %). To keep in the gateway sketch if they help.
+   (to see if sharing the radio with Bluetooth causes the slow 1 %).
+   Version 2, C++, same 4 boards, 100 ms ping and stream, 8 runs of 1 minute: 18400 pings, none lost, no radio restart.
+   Members, median / 99 % of the round trips:
+   | Master | 1 Mbit/s | 6 Mbit/s | 1 Mbit/s, Bluetooth off | 6 Mbit/s, Bluetooth off |
+   |---|---|---|---|---|
+   | USB | 13-15 / 43-61 ms | 9-10 / 37-72 ms | 13-14 / 48-57 ms | 9-10 / 19-23 ms |
+   | BLE (interval 15 ms) | 51-56 / 81-104 ms | 55-56 / 121-149 ms | 34-39 / 94-139 ms | 32-33 / 105-115 ms |
+   So the gateway sketch gets: one packet at a time, 6 Mbit/s, and Bluetooth off in every gateway that does not need it
+   (a member, or a master by USB; on again when it has no master). USB is the recommended link for a group.
+   Next: the MicroPython version 2 with the same changes (simulated only), same tests.
 1. **One Interface A gateway by USB:** protocol, drivers, existing A blocks, STOP, loss, reconnect.
 2. **ESP-NOW:** several gateways, Add / Release / Rename / Identify, group rows.
 3. **BLE link.**

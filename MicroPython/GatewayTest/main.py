@@ -25,6 +25,7 @@ class Hardware:
         import select
 
         self.us = time.ticks_us
+        self.restart = machine.reset
         self.free_memory = gc.mem_free
         name = os.uname().machine
         self.board = 2 if "S3" in name else 3 if "C3" in name else 1
@@ -51,14 +52,16 @@ class Hardware:
         self.ble_closed = False
         self.ble_out = bytearray()
         self.advertising = False
+        self.ble_interval = 0  # x 1.25 ms, known after the first change
 
-        sta = network.WLAN(network.STA_IF)
-        sta.active(True)
-        sta.config(channel=RADIO_CHANNEL)
-        self.radio = radio = espnow.ESPNow()
-        radio.config(rxbuf=4096)
-        radio.active(True)
-        self.peers = set()
+        self.sta = network.WLAN(network.STA_IF)
+        self.radio = espnow.ESPNow()
+        self.radio.config(rxbuf=4096)
+        self.rates = {1: espnow.RATE_1M, 6: espnow.RATE_6M, 24: espnow.RATE_24M}
+        self.rate = self.wanted_rate = 1
+        self.want_ble_off = False
+        self.radio_error = 0
+        self.start_radio()
 
         self.poll = select.poll()
         self.poll.register(sys.stdin, select.POLLIN)
@@ -66,10 +69,51 @@ class Hardware:
         self.usb_in = bytearray()
         self.uart = machine.UART(0, baudrate=USB_BAUD)  # only the speed: the console keeps the port
 
+    def start_radio(self):
+        self.sta.active(True)
+        self.sta.config(channel=RADIO_CHANNEL)
+        if self.ble is None:
+            self.sta.config(pm=0)  # no power saving
+        self.radio.active(True)
+        self.peers = set()
+        if self.rate != 1:
+            self.radio.config(rate=self.rates[self.rate])
+
+    # The radio does not confirm or accept packets any more. Stopping Wi-Fi also frees its send buffers.
+    def radio_reset(self):
+        self.radio.active(False)
+        self.sta.active(False)
+        self.start_radio()
+
+    def radio_busy(self):
+        s = self.radio.stats()
+        return s[1] < s[0]
+
+    def set_options(self, rate, bluetooth_off):
+        self.wanted_rate = rate if rate in self.rates else 1
+        self.want_ble_off = bluetooth_off
+
+    # True after a slow change
+    def apply_options(self):
+        if self.wanted_rate != self.rate:
+            self.rate = self.wanted_rate
+            self.radio.config(rate=self.rates[self.rate])
+        if self.want_ble_off and self.ble is not None and self.conn is None:
+            self.ble.active(False)
+            self.ble = None
+            self.advertising = False
+            self.sta.config(pm=0)  # the receiver is always on; refused (by a crash) while Bluetooth is on
+            return True
+        return False
+
+    def more_stats(self):
+        return self.radio_error, self.ble_interval if self.conn is not None else 0, 1 if self.ble else 2, self.rate
+
     def _ble_event(self, event, data):
         if event == 1:  # connected
             self.conn = data[0]
             self.mtu = 23
+            self.ble_interval = 0
         elif event == 2:  # disconnected
             self.conn = None
             self.ble_closed = True
@@ -78,6 +122,8 @@ class Hardware:
             self.ble_in = True
         elif event == 21:  # MTU
             self.mtu = data[1]
+        elif event == 27:  # connection parameters changed
+            self.ble_interval = data[1]
 
     def radio_fails(self):
         return self.radio.stats()[2]
@@ -89,7 +135,8 @@ class Hardware:
                 self.peers.add(mac)
             self.radio.send(mac, packet, False)
             return True
-        except OSError:
+        except OSError as e:
+            self.radio_error = abs(e.errno or 0) & 0xFFFF
             return False
 
     def to_app(self, frame):
@@ -123,7 +170,7 @@ class Hardware:
         self.ble_out = out
 
     def advertise(self, want):
-        if want == self.advertising:
+        if self.ble is None or want == self.advertising:
             return
         self.advertising = want
         if want:
@@ -147,13 +194,13 @@ def run(loops=-1):
     radio, table = hw.radio, hw.radio.peers_table
     gc.collect()
     micropython.kbd_intr(-1)  # from now on 0x03 is data, not Ctrl-C
-    sys.stdout.buffer.write(b"\r\nGatewayTest MicroPython v1  " + hw.name.encode() + b"\r\n\x00")
+    sys.stdout.buffer.write(b"\r\nGatewayTest MicroPython v2  " + hw.name.encode() + b"\r\n\x00")
     try:
         while loops and not core.exit:
             loops -= 1
 
             # USB: wait up to 1 ms for a byte, then take everything that is waiting
-            wait = 0 if radio.any() or hw.ble_in else 1
+            wait = 0 if radio.any() or hw.ble_in or core.out else 1
             ready = False
             for _ in ipoll(wait):
                 ready = True
@@ -195,6 +242,11 @@ def run(loops=-1):
                     core.app_gone()
 
             core.tick(ms(), us())
+            if hw.apply_options():
+                core.skip_loop_time()
+            # Nobody uses this gateway any more: restart, to be found again by Bluetooth
+            if hw.ble is None and not core.master and not core.has_master(ms()):
+                hw.restart()
             if hw.ble_out:
                 hw.flush_ble()
             # Advertise only while nobody uses this gateway: the radio is shared with ESP-NOW

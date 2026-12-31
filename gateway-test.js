@@ -211,16 +211,16 @@ export class GatewayTest {
 
 const f1 = (v) => (v === null || v === undefined ? "-" : v.toFixed(1));
 
-// Targets of the plan: 99 % of the round trips under 15 ms by USB and 50 ms by BLE, no silence longer than 200 ms
+// Targets of the plan: 99 % of the round trips under 25 ms by USB and 120 ms by BLE, no silence longer than 200 / 300 ms
 export function verdict(r) {
-  const limit = r.master?.link === "BLE" ? 50 : 15;
+  const [limit, silence] = r.master?.link === "BLE" ? [120, 300] : [25, 200];
   const rows = r.rows.filter(x => x.seg === "visible");
   const problems = [];
   if (!rows.length) return { ok: false, text: "nothing measured" };
   for (const x of rows) {
     if (x.p99 === null || x.p99 > limit) problems.push(`${x.id}: 99 % = ${f1(x.p99)} ms (target ${limit})`);
     if (x.streamPct === null && r.opts.streamMs) problems.push(`${x.id}: no input stream`);
-    if (x.streamGap > 200) problems.push(`${x.id}: silence of ${Math.round(x.streamGap)} ms (target 200)`);
+    if (x.streamGap > silence) problems.push(`${x.id}: silence of ${Math.round(x.streamGap)} ms (target ${silence})`);
     if (x.lostPct > 1) problems.push(`${x.id}: ${x.lostPct.toFixed(1)} % of the pings lost (target 1 %)`);
     if (x.stats?.resets) problems.push(`${x.id}: radio restarted ${x.stats.resets} time(s)`);
     if (x.drops) problems.push(`${x.id}: lost ${x.drops} time(s)`);
@@ -249,7 +249,7 @@ export function runToText(r, i) {
         `app drops ${s.appDrops}, free ${s.freeKB} KB, up ${s.upS} s${x.drops ? `, LOST ${x.drops} time(s)` : ""}`);
       if (s.bluetooth) lines.push(`      radio: ${s.rate} Mbit/s, Bluetooth ${s.bluetooth}, packets ${s.packets}, longest send ${f1(s.maxSendMs)} ms, sends > 20 ms ${s.slowSends}, ` +
         `errors ${s.errors}${s.lastError ? ` (last 0x${s.lastError.toString(16)})` : ""}, restarts ${s.resets}${s.bleMs ? `, BLE interval ${s.bleMs} ms` : ""}`);
-      else lines.push("      radio: version 1 of the test, or MicroPython: the radio settings are ignored");
+      else lines.push("      radio: version 1 of the test: the radio settings are ignored");
     }
   }
   return lines.join("\n");

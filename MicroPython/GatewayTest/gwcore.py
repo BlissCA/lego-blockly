@@ -17,7 +17,7 @@ T_STATS = const(0xF2)
 T_EXIT = const(0x7E)
 
 PROTO_VERSION = const(1)
-FW_VERSION = const(1)
+FW_VERSION = const(2)
 KIND_MPY = const(2)
 NODE_SELF = const(1)
 MAX_MEMBERS = const(10)
@@ -28,6 +28,9 @@ DATA_MAX = const(238)
 APP_TIMEOUT_MS = const(5000)
 MEMBER_TIMEOUT_MS = const(3000)
 ANNOUNCE_MS = const(1000)
+RADIO_STUCK_US = const(300000)  # no confirmation of a packet for so long: restart the radio
+RADIO_SLOW_US = const(20000)
+OUT_MAX = const(14)
 
 RADIO_ALL = b"\xff\xff\xff\xff\xff\xff"
 
@@ -114,7 +117,9 @@ class Member:
 
 
 class GatewayCore:
-    # hw: to_app(frame) -> bool, to_radio(mac, packet) -> bool, radio_fails() -> int, free_memory() -> int, us() -> int
+    # hw: to_app(frame) -> bool, to_radio(mac, packet) -> bool, radio_fails() -> int, free_memory() -> int, us() -> int,
+    #     radio_busy() -> bool (the last packet is not confirmed yet), radio_reset(), set_options(rate, bluetooth_off),
+    #     more_stats() -> last radio error, BLE interval (x 1.25 ms, 0 = unknown), Bluetooth (1 on, 2 off), radio speed
     def __init__(self, hw, board, board_id, start_number, now_ms=0):
         self.hw = hw
         self.kind = KIND_MPY
@@ -142,6 +147,11 @@ class GatewayCore:
         self.refused = 0
         self.app_drops = 0
         self.fails_at_start = 0
+        self.out = []  # [mac, packet]: frames for one destination leave together when the previous packet is confirmed
+        self.sending = False
+        self.sent_us = 0
+        self.refused_since = None
+        self.packets = self.max_send = self.slow_sends = self.radio_errors = self.radio_resets = 0
 
     def has_master(self, now_ms):
         return self.master_mac is not None and since(now_ms, self.last_master) < MEMBER_TIMEOUT_MS
@@ -234,12 +244,20 @@ class GatewayCore:
                 d = struct.pack("<I", self.stream_count) + self.stream_pad
                 self.stream_count += 1
                 self._emit(T_STREAM, NODE_SELF if self.master else self.my_node, self._next(), d)
+        if self.sending or self.out:
+            self._pump()
+
+    # The next tick does not count the time since the last one (after a slow but wanted action)
+    def skip_loop_time(self):
+        self.last_tick = None
+        self.max_loop = self.slow_loops = 0
 
     # The app closed the link (or is silent)
     def app_gone(self):
         self.master = False
         self.stream_ms = 0
         self.members = []
+        self.out = []
 
     def _next(self):
         s = self.seq
@@ -249,8 +267,52 @@ class GatewayCore:
     def _radio(self, mac, f):
         if RADIO_HEADER + len(f) > RADIO_MAX:
             return
-        if not self.hw.to_radio(mac, self.head + f):
+        for o in self.out:
+            if o[0] == mac and len(o[1]) + len(f) <= RADIO_MAX:
+                o[1] += f
+                return
+        if len(self.out) >= OUT_MAX:
             self.refused += 1
+            return
+        self.out.append([mac, bytearray(self.head + f)])
+
+    def _restart_radio(self):
+        self.radio_resets += 1
+        self.out = []  # old by now
+        self.sending = False
+        self.refused_since = None
+        self.hw.radio_reset()
+
+    # One packet at a time
+    def _pump(self):
+        hw = self.hw
+        us = hw.us()
+        if self.sending:
+            took = since(us, self.sent_us)
+            if hw.radio_busy():
+                if took > RADIO_STUCK_US:
+                    self._restart_radio()
+                return
+            self.sending = False
+            if took > self.max_send:
+                self.max_send = took
+            if took > RADIO_SLOW_US:
+                self.slow_sends += 1
+        if not self.out:
+            return
+        mac, packet = self.out[0]
+        if hw.to_radio(mac, packet):
+            self.out.pop(0)
+            self.sending = True
+            self.sent_us = us
+            self.refused_since = None
+            self.packets += 1
+        else:  # kept for the next try
+            self.radio_errors += 1
+            if self.refused_since is None:
+                self.refused_since = us
+            elif since(us, self.refused_since) > RADIO_STUCK_US:
+                self._restart_radio()
 
     def _emit(self, kind, node, seq, d):
         f = bytes((kind, node, seq & 0xFF, seq >> 8, len(d))) + d
@@ -291,6 +353,7 @@ class GatewayCore:
                 self.run = f[8]
                 self.stream_count = 0
                 self.max_loop = self.slow_loops = self.refused = self.app_drops = 0
+                self.packets = self.max_send = self.slow_sends = self.radio_errors = self.radio_resets = 0
                 self.fails_at_start = self.hw.radio_fails()
                 self.stream_ms = 0
             if ms and not self.stream_ms:
@@ -299,12 +362,15 @@ class GatewayCore:
             size = max(4, min(f[7], DATA_MAX))
             if size - 4 != len(self.stream_pad):
                 self.stream_pad = bytes(size - 4)
+            if n >= 6:
+                self.hw.set_options(f[9], bool(f[10]) and not (self.master and self.link == 2))
         elif kind == T_STATS_REQ:
             hw = self.hw
             self._emit(T_STATS, f[1], f[2] | f[3] << 8, struct.pack(
-                "<BIHHHHII", self.run, self.max_loop, min(self.slow_loops, 65535),
+                "<BIHHHHIIHHIIHHHBB", self.run, self.max_loop, min(self.slow_loops, 65535),
                 (hw.radio_fails() - self.fails_at_start) & 0xFFFF, self.refused & 0xFFFF, self.app_drops & 0xFFFF,
-                hw.free_memory(), self.up_s))
+                hw.free_memory(), self.up_s, self.radio_resets & 0xFFFF, self.radio_errors & 0xFFFF, self.packets,
+                self.max_send, self.slow_sends & 0xFFFF, *hw.more_stats()))
         elif kind == T_EXIT and self.master:
             self.exit = True
 
