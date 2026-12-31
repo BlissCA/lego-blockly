@@ -71,9 +71,13 @@ class Hardware:
 
     # Only the speed: the console keeps the port. MicroPython 1.29 sets the speed, then raises ESP_ERR_INVALID_STATE,
     # because the console does not use the UART driver of ESP-IDF.
+    # On the ESP32 the console port runs from a 1 MHz clock, too slow to receive at 460800 baud: use the 80 MHz one
+    # (UART0 register CONF0, bit 27). The S3 and C3 already use a fast clock.
     def usb_speed(self, baud):
-        from machine import UART
+        from machine import UART, mem32
 
+        if self.board == 1:
+            mem32[0x3FF40020] |= 1 << 27
         try:
             UART(0, baudrate=baud)
         except OSError:

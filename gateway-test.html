@@ -138,6 +138,7 @@ async function openUsb(onFrame, onLost) {
   let reader = null;
   const writer = port.writable.getWriter();
   const usb = new UsbReader(onFrame);
+  let count = 0, first = [];
   const reading = (async () => {
     // Framing, parity, break and overrun errors (a board that restarts) only end this stream: port.readable is then a
     // new one. After an unplugged cable it is null.
@@ -145,7 +146,7 @@ async function openUsb(onFrame, onLost) {
     while (port.readable && !closing) {
       reader = port.readable.getReader();
       try {
-        for (;;) { const { value, done } = await reader.read(); if (done) return; if (value) usb.push(value); }
+        for (;;) { const { value, done } = await reader.read(); if (done) return; if (value) { count += value.length; if (first.length < 40) first.push(...value.subarray(0, 40)); usb.push(value); } }
       } catch (e) { error = e; }
       finally { reader.releaseLock(); }
     }
@@ -155,6 +156,10 @@ async function openUsb(onFrame, onLost) {
   return {
     write: (f) => sender.write(f),
     get bad() { return usb.bad; },
+    // For "no answer": did the board send anything, and what
+    get received() {
+      return count ? ` Received ${count} bytes that are not an answer, first ones: ${first.slice(0, 40).map(b => b.toString(16).padStart(2, "0")).join(" ")}` : " Nothing at all was received.";
+    },
     async close() {
       closing = true;
       try { await reader?.cancel(); } catch {}
@@ -216,7 +221,7 @@ async function connect(kind) {
       ok = await Promise.race([answer.then(() => true), new Promise(r => setTimeout(() => r(false), 500))]);
     }
     if (link !== opened) return;
-    if (!ok) throw new Error("no answer. Is the test installed on this board? On an ESP32-S3, C++ version, use the connector marked UART / COM.");
+    if (!ok) throw new Error("no answer. Is the test installed on this board? On an ESP32-S3, C++ version, use the connector marked UART / COM." + (opened.received || ""));
     engine.welcome = null;
     const m = engine.master;
     log(`Connected by ${kind}: ${m.id}, ${m.kind}, ${m.board}, test version ${m.version}`);
