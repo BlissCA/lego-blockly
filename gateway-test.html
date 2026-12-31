@@ -131,12 +131,21 @@ async function openUsb(onFrame, onLost) {
   await port.open({ baudRate: USB_BAUD, bufferSize: 4096 });
   let closing = false;
   const lost = (e) => { if (!closing) onLost(e); };
-  const reader = port.readable.getReader(), writer = port.writable.getWriter();
+  let reader = null;
+  const writer = port.writable.getWriter();
   const usb = new UsbReader(onFrame);
   const reading = (async () => {
-    try {
-      for (;;) { const { value, done } = await reader.read(); if (done) break; if (value) usb.push(value); }
-    } catch (e) { lost(e); }
+    // Framing, parity, break and overrun errors (a board that restarts) only end this stream: port.readable is then a
+    // new one. After an unplugged cable it is null.
+    let error = null;
+    while (port.readable && !closing) {
+      reader = port.readable.getReader();
+      try {
+        for (;;) { const { value, done } = await reader.read(); if (done) return; if (value) usb.push(value); }
+      } catch (e) { error = e; }
+      finally { reader.releaseLock(); }
+    }
+    lost(error);
   })();
   const sender = new Sender(p => writer.write(p), q => join(q.splice(0).map(usbEncode)), lost);
   return {
@@ -144,9 +153,8 @@ async function openUsb(onFrame, onLost) {
     get bad() { return usb.bad; },
     async close() {
       closing = true;
-      try { await reader.cancel(); } catch {}
+      try { await reader?.cancel(); } catch {}
       await reading;
-      try { reader.releaseLock(); } catch {}
       try { writer.releaseLock(); } catch {}
       try { await port.close(); } catch {}
     }
