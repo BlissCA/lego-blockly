@@ -1,7 +1,7 @@
 # LEGO Blockly gateways V3 (Interface A and B over ESP-NOW): plan
 
 Status: design discussed with the owner on 2026-12-30. Phase 0 (measuring tools, C++ and MicroPython) built the same day,
-the C++ version measured on real boards (section 10, phase 0), the MicroPython version not yet. "Owner" marks a decision; the rest is a proposal.
+the C++ version measured on real boards (section 10, phase 0), the MicroPython version only as a member (first run). "Owner" marks a decision; the rest is a proposal.
 
 Goal: several Interface A and Interface B gateways (ESP32) controlled through **one** USB or BLE connection. The gateway
 connected to the PC passes the data to the others by ESP-NOW.
@@ -314,7 +314,10 @@ from an input to GND = sensor, an LED with its resistor on an output = lamp).
    | BLE (interval 15 ms) | 51-56 / 81-104 ms | 55-56 / 121-149 ms | 34-39 / 94-139 ms | 32-33 / 105-115 ms |
    So the gateway sketch gets: one packet at a time, 6 Mbit/s, and Bluetooth off in every gateway that does not need it
    (a member, or a master by USB; on again when it has no master). USB is the recommended link for a group.
-   Next: the MicroPython version 2 with the same changes (simulated only), same tests.
+   First run with a MicroPython member (2026-12-30, C++ USB master, 6 Mbit/s, Bluetooth off, 0 lost): MicroPython median
+   16 ms, 99 % 44 ms; the C++ members 9 ms, but 99 % 36 to 47 ms instead of 19 to 23 ms (cause not known yet: to compare
+   with the MicroPython board switched off). MicroPython lost up to 10 ms at each wait (one system tick, not ended by a
+   radio packet): the loop does not wait any more, to be measured again. Its USB port (ESP32) needs the 80 MHz clock.
 1. **One Interface A gateway by USB:** protocol, drivers, existing A blocks, STOP, loss, reconnect.
 2. **ESP-NOW:** several gateways, Add / Release / Rename / Identify, group rows.
 3. **BLE link.**

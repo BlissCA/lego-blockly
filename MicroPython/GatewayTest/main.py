@@ -213,10 +213,10 @@ def run(loops=-1):
         while loops and not core.exit:
             loops -= 1
 
-            # USB: wait up to 1 ms for a byte, then take everything that is waiting
-            wait = 0 if radio.any() or hw.ble_in or core.out else 1
+            # USB: take everything that is waiting. Never wait here: the shortest wait of MicroPython is one system tick
+            # (up to 10 ms), and a radio packet does not end it.
             ready = False
-            for _ in ipoll(wait):
+            for _ in ipoll(0):
                 ready = True
             while ready:
                 ready = False
