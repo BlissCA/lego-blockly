@@ -16,15 +16,16 @@ const uint8_t T_NODE      = 0x82;   // state (1 present, 2 lost), firmware kind,
 const uint8_t T_ANNOUNCE  = 0x60;   // member -> everybody (radio only): firmware kind, board, board ID (3), start number
 const uint8_t T_PING      = 0x70;   // tag (4), 7 bytes filled on the way back, padding
 const uint8_t T_PONG      = 0xF0;   // tag (4), radio time us (4, by the master), handling time us (2), rssi, padding
-const uint8_t T_START     = 0x71;   // stream period ms (2, 0 = off), stream data size, run number (new run = statistics at 0)
+const uint8_t T_START     = 0x71;   // stream period ms (2, 0 = off), stream data size, run number (new run = statistics at 0),
+                                    // version 2: radio speed Mbit/s, 1 = Bluetooth off where the app does not use it
 const uint8_t T_STREAM    = 0xF1;   // counter (4), padding
 const uint8_t T_STATS_REQ = 0x72;
 const uint8_t T_STATS     = 0xF2;   // run, longest loop us (4), loops > 10 ms (2), radio failures (2), radio refused (2),
-                                    // app messages dropped (2), free memory (4), up time s (4)
+                                    // app messages dropped (2), free memory (4), up time s (4), version 2: see StatsV2
 const uint8_t T_EXIT      = 0x7E;   // MicroPython only: back to the console
 
 const uint8_t  PROTO_VERSION = 1;
-const uint8_t  FW_VERSION    = 1;
+const uint8_t  FW_VERSION    = 2;
 const uint8_t  KIND_CPP      = 1;   // (2 = MicroPython)
 const uint8_t  NODE_LINK     = 0;
 const uint8_t  NODE_SELF     = 1;   // the master's own number; members get 2, 3...
@@ -36,6 +37,8 @@ const uint8_t  DATA_MAX      = RADIO_MAX - RADIO_HEADER - HEADER_LEN;   // 238
 const uint32_t APP_TIMEOUT_MS    = 5000;
 const uint32_t MEMBER_TIMEOUT_MS = 3000;
 const uint32_t ANNOUNCE_MS       = 1000;
+const uint32_t RADIO_STUCK_US    = 300000;   // no confirmation of a packet for so long: restart the radio
+const uint32_t RADIO_SLOW_US     = 20000;
 
 static inline void     put16(uint8_t* p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
 static inline void     put32(uint8_t* p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -101,11 +104,23 @@ struct UsbReader {
 struct GatewayHw {
   bool (*toApp)(uint8_t* frame, size_t n);                               // false: dropped (2 spare bytes after the frame)
   bool (*toRadio)(const uint8_t* mac, const uint8_t* packet, size_t n);  // false: refused by the radio
+  bool (*radioBusy)();                                                   // the last packet is not confirmed yet
+  uint32_t (*radioDoneUs)();                                             // when the last packet was confirmed
+  void (*radioReset)();                                                  // restart the radio
+  void (*setOptions)(uint8_t rate, bool bluetoothOff);                   // from T_START
+  void (*moreStats)(uint8_t* d);                                         // last radio error (2), BLE interval x 1.25 ms (2),
+                                                                         // Bluetooth 1 on 2 off, radio speed
   uint16_t (*radioFails)();                                              // packets without acknowledgement so far
   uint32_t (*freeMemory)();
 };
 
 const uint8_t RADIO_ALL[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
+// Frames waiting for one destination: they leave together, in one packet, when the previous packet is confirmed
+struct RadioOut {
+  uint8_t len = 0;
+  uint8_t data[RADIO_MAX];
+};
 
 struct Member {
   bool     used = false, present = false;
@@ -152,7 +167,7 @@ class GatewayCore {
       m.pingSeq[s & 31] = s;
       m.pingUs[s & 31] = nowUs;
     }
-    radio(m.mac, f, n);
+    radio(node - 2, f, n);
   }
 
   // One ESP-NOW packet; rxUs = when it arrived
@@ -192,7 +207,7 @@ class GatewayCore {
     } else if (nowMs - lastAnnounceMs >= ANNOUNCE_MS) {
       lastAnnounceMs = nowMs;
       uint8_t f[HEADER_LEN + 6] = {T_ANNOUNCE, 0, 0, 0, 6, kind, board, id[0], id[1], id[2], startNumber};
-      radio(RADIO_ALL, f, sizeof(f));
+      radio(TO_ALL, f, sizeof(f));
     }
 
     if (streamMs && !master && !hasMaster(nowMs)) streamMs = 0;
@@ -203,10 +218,14 @@ class GatewayCore {
       put32(d, streamCount++);
       emit(T_STREAM, master ? NODE_SELF : myNode, seqOut++, d, streamSize);
     }
+    pump();
   }
 
+  // The next tick does not count the time since the last one (after a slow but wanted action)
+  void skipLoopTime() { lastTickUs = 0; maxLoopUs = 0; slowLoops = 0; }
+
   // The app closed the link (or is silent)
-  void appGone() { master = false; streamMs = 0; for (auto& m : members) m.used = false; }
+  void appGone() { master = false; streamMs = 0; for (auto& m : members) m.used = false; clearRadio(); }
 
   uint16_t appDrops = 0;
 
@@ -222,11 +241,67 @@ class GatewayCore {
   uint32_t maxLoopUs = 0;
   uint16_t slowLoops = 0, radioRefused = 0, failsAtStart = 0;
 
-  void radio(const uint8_t* mac, const uint8_t* f, size_t n) {
-    uint8_t p[RADIO_MAX] = {'L', 'G', PROTO_VERSION, group[0], group[1], group[2], group[3]};
-    if (RADIO_HEADER + n > sizeof(p)) return;
-    memcpy(p + RADIO_HEADER, f, n);
-    if (!hw.toRadio(mac, p, RADIO_HEADER + n)) radioRefused++;
+  // Radio output: one place per member, then the master, then everybody
+  static const uint8_t TO_MASTER = MAX_MEMBERS, TO_ALL = MAX_MEMBERS + 1, OUTS = MAX_MEMBERS + 2;
+  RadioOut outs[OUTS];
+  uint8_t  nextOut = 0;
+  bool     sending = false, refusing = false;
+  uint32_t sentUs = 0, refusedSinceUs = 0;
+  uint32_t packets = 0, maxSendUs = 0;
+  uint16_t slowSends = 0, radioErrors = 0, radioResets = 0;
+
+  void clearRadio() { for (auto& o : outs) o.len = 0; }
+
+  void radio(uint8_t to, const uint8_t* f, size_t n) {
+    RadioOut& o = outs[to];
+    size_t at = o.len ? o.len : RADIO_HEADER;
+    if (at + n > RADIO_MAX) { radioRefused++; return; }
+    if (!o.len) {
+      const uint8_t h[RADIO_HEADER] = {'L', 'G', PROTO_VERSION, group[0], group[1], group[2], group[3]};
+      memcpy(o.data, h, sizeof(h));
+    }
+    memcpy(o.data + at, f, n);
+    o.len = at + n;
+  }
+
+  void restartRadio() {
+    radioResets++;
+    clearRadio();   // old by now
+    sending = refusing = false;
+    hw.radioReset();
+  }
+
+  // One packet at a time, each destination in turn
+  void pump() {
+    uint32_t us = microsNow();
+    if (sending) {
+      if (hw.radioBusy()) { if (us - sentUs > RADIO_STUCK_US) restartRadio(); return; }
+      sending = false;
+      uint32_t took = hw.radioDoneUs() - sentUs;
+      if (took < RADIO_STUCK_US * 2) {
+        if (took > maxSendUs) maxSendUs = took;
+        if (took > RADIO_SLOW_US) slowSends++;
+      }
+    }
+    for (uint8_t k = 0; k < OUTS; k++) {
+      uint8_t i = (nextOut + k) % OUTS;
+      RadioOut& o = outs[i];
+      if (!o.len) continue;
+      if (i < MAX_MEMBERS && !members[i].used) { o.len = 0; continue; }
+      sentUs = us;
+      if (hw.toRadio(i == TO_ALL ? RADIO_ALL : i == TO_MASTER ? masterMac : members[i].mac, o.data, o.len)) {
+        o.len = 0;
+        nextOut = i + 1;
+        sending = true;
+        refusing = false;
+        packets++;
+      } else {   // kept for the next try
+        radioErrors++;
+        if (!refusing) { refusing = true; refusedSinceUs = us; }
+        else if (us - refusedSinceUs > RADIO_STUCK_US) restartRadio();
+      }
+      return;
+    }
   }
 
   // Build a frame and send it to the app (master) or to the master (member)
@@ -234,7 +309,7 @@ class GatewayCore {
     uint8_t f[HEADER_LEN + DATA_MAX + 2] = {type, node, (uint8_t)seq, (uint8_t)(seq >> 8), n};
     memcpy(f + HEADER_LEN, d, n);
     if (master) { if (!hw.toApp(f, HEADER_LEN + n)) appDrops++; }
-    else if (masterSeen) radio(masterMac, f, HEADER_LEN + n);
+    else if (masterSeen) radio(TO_MASTER, f, HEADER_LEN + n);
   }
 
   void sendNode(uint8_t node) {
@@ -268,14 +343,17 @@ class GatewayCore {
         streamCount = 0;
         maxLoopUs = 0;
         slowLoops = radioRefused = appDrops = 0;
+        packets = maxSendUs = 0;
+        slowSends = radioErrors = radioResets = 0;
         failsAtStart = hw.radioFails();
         streamMs = 0;
       }
       if (ms && !streamMs) nextStreamMs = nowMs + ms;
       streamMs = ms;
       streamSize = d[2] < 4 ? 4 : (d[2] > DATA_MAX ? DATA_MAX : d[2]);
+      if (len >= 6) hw.setOptions(d[4], d[5] && !(master && link == 2));
     } else if (f[0] == T_STATS_REQ) {
-      uint8_t s[21];
+      uint8_t s[41] = {0};
       s[0] = run;
       put32(s + 1, maxLoopUs);
       put16(s + 5, slowLoops);
@@ -284,6 +362,12 @@ class GatewayCore {
       put16(s + 11, appDrops);
       put32(s + 13, hw.freeMemory());
       put32(s + 17, nowMs / 1000);
+      put16(s + 21, radioResets);   // StatsV2
+      put16(s + 23, radioErrors);
+      put32(s + 25, packets);
+      put32(s + 29, maxSendUs);
+      put16(s + 33, slowSends);
+      hw.moreStats(s + 35);
       emit(T_STATS, f[1], get16(f + 2), s, sizeof(s));
     }
   }

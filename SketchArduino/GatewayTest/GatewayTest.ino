@@ -7,6 +7,7 @@
 
   Boards:    ESP32 Dev Module (ESP-WROOM-32), ESP32S3 Dev Module (use the USB connector marked UART / COM)
   Library:   NimBLE-Arduino 2.x (h2zero)
+  Version 2: one radio packet at a time, frames grouped, radio restarted when it is stuck, radio speed and Bluetooth off
   Partition: the default one is large enough (the sketch takes about 1.14 MB of its 1.25 MB)
 */
 #include <Arduino.h>
@@ -15,6 +16,7 @@
 #include <esp_wifi.h>
 #include <esp_now.h>
 #include <esp_mac.h>
+#include <esp_bt.h>
 #include "GatewayTest_types.h"
 
 const uint32_t USB_BAUD   = 460800;
@@ -27,6 +29,11 @@ GatewayCore core;
 UsbReader   usb;
 QueueHandle_t radioQueue, bleQueue;
 volatile uint16_t radioFailCount = 0;
+volatile bool     radioWaiting = false;   // a packet is not confirmed yet
+volatile uint32_t radioDoneAt = 0;
+uint16_t radioError = 0;
+uint8_t  radioRate = 1, wantedRate = 1;   // Mbit/s
+bool     bluetoothOn = false, wantBluetoothOff = false;
 
 NimBLECharacteristic* bleTx = nullptr;
 volatile bool     bleOpen = false, bleClosed = false;
@@ -49,6 +56,19 @@ void onRadio(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
 
 void onRadioSent(const esp_now_send_info_t*, esp_now_send_status_t status) {
   if (status != ESP_NOW_SEND_SUCCESS) radioFailCount = radioFailCount + 1;
+  radioDoneAt = micros();
+  radioWaiting = false;
+  RadioPacket p;
+  p.len = 0;   // only wakes loop(): the next packet can leave
+  xQueueSend(radioQueue, &p, 0);
+}
+
+void setPeerRate(const uint8_t* mac) {
+  esp_now_rate_config_t c = {};
+  c.phymode = radioRate == 1 ? WIFI_PHY_MODE_11B : WIFI_PHY_MODE_11G;
+  c.rate = radioRate == 24 ? WIFI_PHY_RATE_24M : radioRate == 6 ? WIFI_PHY_RATE_6M : WIFI_PHY_RATE_1M_L;
+  esp_err_t e = esp_now_set_peer_rate_config(mac, &c);
+  if (e != ESP_OK) radioError = e;
 }
 
 bool toRadio(const uint8_t* mac, const uint8_t* packet, size_t n) {
@@ -57,9 +77,70 @@ bool toRadio(const uint8_t* mac, const uint8_t* packet, size_t n) {
     memcpy(peer.peer_addr, mac, 6);
     peer.channel = 0;   // the current one
     peer.ifidx = WIFI_IF_STA;
-    if (esp_now_add_peer(&peer) != ESP_OK) return false;
+    esp_err_t e = esp_now_add_peer(&peer);
+    if (e != ESP_OK) { radioError = e; return false; }
+    if (!(mac[0] & 1)) setPeerRate(mac);   // packets to everybody stay at 1 Mbit/s
   }
-  return esp_now_send(mac, packet, n) == ESP_OK;
+  radioWaiting = true;
+  esp_err_t e = esp_now_send(mac, packet, n);
+  if (e == ESP_OK) return true;
+  radioWaiting = false;
+  radioError = e;
+  return false;
+}
+
+bool     radioBusy()   { return radioWaiting; }
+uint32_t radioDoneUs() { return radioDoneAt; }
+
+bool startEspNow() {
+  esp_wifi_set_channel(RADIO_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  bool ok = esp_now_init() == ESP_OK;
+  esp_now_register_recv_cb(onRadio);
+  esp_now_register_send_cb(onRadioSent);
+  return ok;
+}
+
+// The radio does not confirm or accept packets any more. Stopping Wi-Fi also frees its send buffers.
+void radioReset() {
+  esp_now_deinit();
+  esp_wifi_stop();
+  esp_wifi_start();
+  radioWaiting = false;
+  startEspNow();
+}
+
+// ---------------- Options of a run ----------------
+void setOptions(uint8_t rate, bool bluetoothOff) {
+  wantedRate = (rate == 6 || rate == 24) ? rate : 1;
+  wantBluetoothOff = bluetoothOff;
+}
+
+void applyOptions() {
+  if (wantedRate != radioRate) {
+    radioRate = wantedRate;
+    esp_now_peer_info_t peer;
+    for (bool first = true; esp_now_fetch_peer(first, &peer) == ESP_OK; first = false) {
+      if (!(peer.peer_addr[0] & 1)) setPeerRate(peer.peer_addr);
+    }
+  }
+  if (wantBluetoothOff && bluetoothOn && !bleOpen) {
+    bluetoothOn = false;
+    advertising = false;
+    NimBLEDevice::deinit(true);
+    bleTx = nullptr;
+    // Without power saving the receiver is always on. Refused (by a crash) while Bluetooth is on.
+    if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) esp_wifi_set_ps(WIFI_PS_NONE);
+    core.skipLoopTime();
+  }
+  // Nobody uses this gateway any more: restart, to be found again by Bluetooth
+  if (!bluetoothOn && !core.master && !core.hasMaster(millis())) ESP.restart();
+}
+
+void moreStats(uint8_t* d) {
+  put16(d, radioError);
+  put16(d + 2, bluetoothOn && bleOpen ? NimBLEDevice::getServer()->getPeerInfoByHandle(bleHandle).getConnInterval() : 0);
+  d[4] = bluetoothOn ? 1 : 2;
+  d[5] = radioRate;
 }
 
 // ---------------- App link ----------------
@@ -135,7 +216,7 @@ void setup() {
   core.board = 3;
 #endif
   core.startNumber = esp_random();
-  core.hw = {toApp, toRadio, radioFails, freeMemory};
+  core.hw = {toApp, toRadio, radioBusy, radioDoneUs, radioReset, setOptions, moreStats, radioFails, freeMemory};
   core.microsNow = microsNow;
 
   radioQueue = xQueueCreate(24, sizeof(RadioPacket));
@@ -160,13 +241,11 @@ void setup() {
   adv->setAdvertisementData(advData);
   adv->setScanResponseData(scanData);
   adv->enableScanResponse(true);
+  bluetoothOn = true;
 
   // Wi-Fi power saving stays at the default (minimum modem sleep): the ESP32 refuses "none" with Bluetooth on
   WiFi.mode(WIFI_STA);
-  esp_wifi_set_channel(RADIO_CHANNEL, WIFI_SECOND_CHAN_NONE);
-  bool ok = esp_now_init() == ESP_OK;
-  esp_now_register_recv_cb(onRadio);
-  esp_now_register_send_cb(onRadioSent);
+  bool ok = startEspNow();
 
   Serial.printf("\r\nGatewayTest C++ v%u  %s  ESP-NOW %s\r\n", FW_VERSION, name, ok ? "ready" : "FAILED");
   Serial.write((uint8_t)0);   // ends the text for the frame reader of the app
@@ -176,7 +255,7 @@ void loop() {
   RadioPacket p;
   // Wait up to 1 ms for a radio packet, then take everything that is waiting
   if (xQueueReceive(radioQueue, &p, 1) == pdTRUE) {
-    do core.radioPacket(p.mac, p.data, p.len, p.rssi, p.us, millis());
+    do if (p.len) core.radioPacket(p.mac, p.data, p.len, p.rssi, p.us, millis());
     while (xQueueReceive(radioQueue, &p, 0) == pdTRUE);
   }
 
@@ -201,10 +280,11 @@ void loop() {
   }
 
   core.tick(millis(), micros());
+  applyOptions();
   flushBle();
 
   // Advertise only while nobody uses this gateway: the radio is shared with ESP-NOW
-  bool want = !bleOpen && !core.master && !core.hasMaster(millis());
+  bool want = bluetoothOn && !bleOpen && !core.master && !core.hasMaster(millis());
   if (want != advertising) {
     if (want) NimBLEDevice::startAdvertising(); else NimBLEDevice::stopAdvertising();
     advertising = want;

@@ -290,6 +290,13 @@ from an input to GND = sensor, an LED with its resistor on an output = lamp).
    repeats a message); no silence longer than 200 ms.
    Known before measuring: a MicroPython gateway cannot ask Windows for a shorter BLE connection interval (no such
    function), the C++ one can.
+   First measurements (2026-12-30, version 1, C++, 3 WROOM-32 + 1 S3): USB alone 5 ms, never a lost ping. Radio with a
+   USB master: nothing lost, median 5-8 ms at light load, but 99 % = 57-77 ms at any load: cause not known yet. BLE
+   master: 34 ms median, 79 ms at 99 %, without the radio; once its ESP-NOW stopped sending until the end of the run
+   (it still received).
+   Version 2 of the sketch: one packet at a time (waits for the confirmation), frames for one gateway grouped in a
+   packet, radio restarted after 0.3 s without confirmation, radio speed 1 / 6 / 24 Mbit/s, and unused Bluetooth off
+   (to see if sharing the radio with Bluetooth causes the slow 1 %). To keep in the gateway sketch if they help.
 1. **One Interface A gateway by USB:** protocol, drivers, existing A blocks, STOP, loss, reconnect.
 2. **ESP-NOW:** several gateways, Add / Release / Rename / Identify, group rows.
 3. **BLE link.**

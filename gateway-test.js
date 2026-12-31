@@ -6,7 +6,7 @@ const T = { HELLO: 0x01, ALIVE: 0x02, WELCOME: 0x81, NODE: 0x82, PING: 0x70, PON
 const KINDS = { 1: "C++", 2: "MicroPython" };
 const BOARDS = { 1: "ESP32", 2: "ESP32-S3", 3: "ESP32-C3" };
 const PING_TIMEOUT_MS = 1000;   // an answer later than this is a lost ping
-const WARM_UP_MS = 1500;        // not measured at the start of a run
+const WARM_UP_MS = 2500;        // not measured at the start of a run (Bluetooth may be switched off then)
 
 const hex = (b) => [...b].map(x => x.toString(16).padStart(2, "0")).join("").toUpperCase();
 const u16 = (d, i) => d[i] | (d[i + 1] << 8);
@@ -28,7 +28,7 @@ export class GatewayTest {
     this.nodes = new Map();
     this.master = null;
     this.seq = 0;
-    this.runId = 0;
+    this.runId = Math.floor(Math.random() * 255);   // the boards keep their statistics while the number stays the same
     this.running = false;
     this.hidden = false;
     this.pending = new Map();
@@ -42,7 +42,7 @@ export class GatewayTest {
 
   present() { return [...this.nodes.values()].filter(n => n.present); }
 
-  // opts: { pingMs, size, streamMs, streamSize }
+  // opts: { pingMs, size, streamMs, streamSize, rate, btOff }
   start(opts) {
     this.opts = opts;
     this.runId = (this.runId % 255) + 1;
@@ -88,7 +88,8 @@ export class GatewayTest {
     if (t >= this.nextStart) {   // repeated: a lost START is repaired, and the members see that the master is there
       this.nextStart = t + 1000;
       for (const n of this.present()) {
-        out.push(makeFrame(T.START, n.node, this.next(), [o.streamMs & 0xFF, o.streamMs >> 8, o.streamSize, this.runId]));
+        out.push(makeFrame(T.START, n.node, this.next(), [o.streamMs & 0xFF, o.streamMs >> 8, o.streamSize, this.runId,
+          o.rate || 1, o.btOff ? 1 : 0]));
       }
     }
     if (t >= this.nextPing) {
@@ -180,6 +181,8 @@ export class GatewayTest {
       const n = this.nodes.get(node);
       if (n) n.stats = { run: d[0], loopMs: u32(d, 1) / 1000, slowLoops: u16(d, 5), radioFails: u16(d, 7), radioRefused: u16(d, 9),
         appDrops: u16(d, 11), freeKB: Math.round(u32(d, 13) / 1024), upS: u32(d, 17) };
+      if (n && d.length >= 41) Object.assign(n.stats, { resets: u16(d, 21), errors: u16(d, 23), packets: u32(d, 25), maxSendMs: u32(d, 29) / 1000,
+        slowSends: u16(d, 33), lastError: u16(d, 35), bleMs: u16(d, 37) * 1.25, bluetooth: d[39] === 2 ? "off" : "on", rate: d[40] });
     }
   }
 
@@ -219,6 +222,7 @@ export function verdict(r) {
     if (x.streamPct === null && r.opts.streamMs) problems.push(`${x.id}: no input stream`);
     if (x.streamGap > 200) problems.push(`${x.id}: silence of ${Math.round(x.streamGap)} ms (target 200)`);
     if (x.lostPct > 1) problems.push(`${x.id}: ${x.lostPct.toFixed(1)} % of the pings lost (target 1 %)`);
+    if (x.stats?.resets) problems.push(`${x.id}: radio restarted ${x.stats.resets} time(s)`);
     if (x.drops) problems.push(`${x.id}: lost ${x.drops} time(s)`);
   }
   return { ok: !problems.length, text: problems.length ? problems.join("; ") : "within the targets" };
@@ -229,6 +233,7 @@ export function runToText(r, i) {
   const lines = [
     `Run ${i}${r.label ? ` "${r.label}"` : ""}: master ${m.id} ${m.kind} ${m.board} by ${m.link}; ` +
       `ping ${r.opts.pingMs} ms / ${r.opts.size} bytes, stream ${r.opts.streamMs} ms / ${r.opts.streamSize} bytes; ` +
+      `radio ${r.opts.rate || 1} Mbit/s, unused Bluetooth ${r.opts.btOff ? "off" : "on"}; ` +
       `visible ${Math.round(r.time.visible / 1000)} s, hidden ${Math.round(r.time.hidden / 1000)} s`,
     `  ${verdict(r).ok ? "OK" : "NOT OK"}: ${verdict(r).text}`,
     `  page: longest pause ${f1(r.pageGap.visible)} ms visible, ${f1(r.pageGap.hidden)} ms hidden; link busy ${r.linkBusy}`
@@ -242,6 +247,9 @@ export function runToText(r, i) {
       const s = x.stats;
       lines.push(`      board: longest loop ${f1(s.loopMs)} ms, loops > 10 ms ${s.slowLoops}, radio fails ${s.radioFails}, refused ${s.radioRefused}, ` +
         `app drops ${s.appDrops}, free ${s.freeKB} KB, up ${s.upS} s${x.drops ? `, LOST ${x.drops} time(s)` : ""}`);
+      if (s.bluetooth) lines.push(`      radio: ${s.rate} Mbit/s, Bluetooth ${s.bluetooth}, packets ${s.packets}, longest send ${f1(s.maxSendMs)} ms, sends > 20 ms ${s.slowSends}, ` +
+        `errors ${s.errors}${s.lastError ? ` (last 0x${s.lastError.toString(16)})` : ""}, restarts ${s.resets}${s.bleMs ? `, BLE interval ${s.bleMs} ms` : ""}`);
+      else lines.push("      radio: version 1 of the test, or MicroPython: the radio settings are ignored");
     }
   }
   return lines.join("\n");

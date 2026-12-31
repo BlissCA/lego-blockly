@@ -59,14 +59,17 @@ No LEGO interface needed. Disconnect the boards from Lego Blockly and close the 
 <section>
   <h2>2. Test</h2>
   <label>Duration <select id="duration"><option value="60">1 minute</option><option value="180">3 minutes</option><option value="600">10 minutes</option></select></label>
-  <label>Ping every <input id="pingMs" type="number" min="8" max="1000" value="20"> ms</label>
+  <label>Ping every <input id="pingMs" type="number" min="8" max="1000" value="100"> ms</label>
   <label>Ping size <input id="size" type="number" min="11" max="200" value="16"> bytes</label>
-  <label>Input stream every <input id="streamMs" type="number" min="0" max="1000" value="20"> ms</label>
+  <label>Input stream every <input id="streamMs" type="number" min="0" max="1000" value="100"> ms</label>
   <label>Stream size <input id="streamSize" type="number" min="4" max="200" value="16"> bytes</label>
   <label title="A timer in a worker is not slowed down when the page is hidden"><input id="worker" type="checkbox" checked> Timer in a worker</label>
+  <label>Radio speed <select id="rate"><option value="1">1 Mbit/s</option><option value="6" selected>6 Mbit/s</option><option value="24">24 Mbit/s</option></select></label>
+  <label title="In the members, and in the master when it is connected by USB"><input id="btOff" type="checkbox"> Switch off unused Bluetooth</label>
   <div style="margin-top:8px">
     <label>Note <input id="note" type="text" size="34" placeholder="for example: boards 5 m apart"></label>
     <button id="startBtn" disabled>Start</button>
+    <button id="compareBtn" disabled title="Four runs: radio 1 and 6 Mbit/s, unused Bluetooth on and off">Compare settings (4 runs)</button>
     <button id="stopBtn" disabled>Stop</button>
     <progress id="progress" max="1" value="0"></progress> <span id="progressText" class="muted"></span>
   </div>
@@ -102,7 +105,8 @@ function log(text) {
   $("log").scrollTop = $("log").scrollHeight;
 }
 
-let link = null, test = null, runs = [], aliveTimer = null, running = null;
+let link = null, test = null, runs = [], aliveTimer = null, running = null, comparing = false;
+let btIsOff = false;   // Bluetooth was switched off in this connection: only a restart of the boards brings it back
 
 // ---------------- Links: { write(frames) -> false when busy, close() } ----------------
 
@@ -217,7 +221,8 @@ async function connect(kind) {
     const m = engine.master;
     log(`Connected by ${kind}: ${m.id}, ${m.kind}, ${m.board}, test version ${m.version}`);
     aliveTimer = setInterval(() => { if (!running) test?.alive(); }, 1000);
-    $("startBtn").disabled = false;
+    $("startBtn").disabled = $("compareBtn").disabled = false;
+    btIsOff = false;
     $("exitBtn").disabled = m.kind !== "MicroPython";
   } catch (e) {
     if (e?.name !== "NotFoundError") log(`Connection failed: ${e?.message || e}`);
@@ -237,7 +242,7 @@ async function disconnect() {
   await old?.close();
   $("usbBtn").disabled = !navigator.serial;
   $("bleBtn").disabled = !navigator.bluetooth;
-  for (const id of ["closeBtn", "startBtn", "exitBtn", "stopBtn"]) $(id).disabled = true;
+  for (const id of ["closeBtn", "startBtn", "compareBtn", "exitBtn", "stopBtn"]) $(id).disabled = true;
   $("linkInfo").textContent = "Not connected.";
   $("nodes").hidden = true;
 }
@@ -264,13 +269,20 @@ const num = (id) => { const e = $(id); return Math.max(+e.min, Math.min(+e.max, 
 
 function start() {
   if (!test || running) return;
-  const opts = { pingMs: num("pingMs"), size: num("size"), streamMs: num("streamMs"), streamSize: num("streamSize") };
+  const opts = { pingMs: num("pingMs"), size: num("size"), streamMs: num("streamMs"), streamSize: num("streamSize"),
+    rate: +$("rate").value, btOff: $("btOff").checked };
+  if (btIsOff && !opts.btOff) {
+    log("Bluetooth is already off in the boards. To test with Bluetooth on: Disconnect, wait 10 seconds, connect again.");
+    return;
+  }
+  btIsOff = opts.btOff;
   const useWorker = $("worker").checked;
   const total = +$("duration").value * 1000;
   const label = [$("note").value.trim(), useWorker ? "" : "page timer"].filter(Boolean).join(", ");
   test.start(opts);
   const t0 = performance.now();
-  running = { label, stopTimer: null };
+  const run = running = { label, stopTimer: null };
+  run.done = new Promise(r => { run.resolve = r; });   // gives the reason of an early end, "" when complete
   running.stopTimer = startTimer(useWorker, () => {
     if (!running) return;
     test.tick();
@@ -283,9 +295,21 @@ function start() {
       $("progressText").textContent = `${s} s of ${total / 1000} s`;
     }
   });
-  $("startBtn").disabled = true;
+  $("startBtn").disabled = $("compareBtn").disabled = true;
   $("stopBtn").disabled = false;
-  log(`Test started: ${total / 1000} s, ${test.present().length} gateway(s)`);
+  log(`Test started: ${total / 1000} s, ${test.present().length} gateway(s), radio ${opts.rate} Mbit/s, unused Bluetooth ${opts.btOff ? "off" : "on"}`);
+  return run.done;
+}
+
+async function compare() {
+  comparing = true;
+  for (const [rate, off] of [[1, false], [6, false], [1, true], [6, true]]) {   // Bluetooth cannot be switched on again
+    $("rate").value = rate;
+    $("btOff").checked = off;
+    if (await start() !== "") break;   // refused, stopped or link lost
+  }
+  comparing = false;
+  $("startBtn").disabled = $("compareBtn").disabled = !link;
 }
 
 async function finish(why = "") {
@@ -304,9 +328,10 @@ async function finish(why = "") {
   running = null;
   $("progress").value = 0;
   $("progressText").textContent = "";
-  $("startBtn").disabled = !link;
+  $("startBtn").disabled = $("compareBtn").disabled = !link || comparing;
   log(`Test finished${why ? ` (${why})` : ""}: ${verdict(res).text}`);
   showResults();
+  r.resolve(why);
 }
 
 function showResults() {
@@ -315,7 +340,7 @@ function showResults() {
   $("results").className = "";
   $("results").innerHTML = runs.map((r, i) => {
     const v = verdict(r);
-    return `<h3>Run ${i + 1}: master ${esc(r.master?.kind)} ${esc(r.master?.board)} by ${esc(r.master?.link)}${r.label ? ` (${esc(r.label)})` : ""}</h3>` +
+    return `<h3>Run ${i + 1}: master ${esc(r.master?.kind)} ${esc(r.master?.board)} by ${esc(r.master?.link)}${r.label ? ` (${esc(r.label)})` : ""}, radio ${r.opts.rate} Mbit/s, unused Bluetooth ${r.opts.btOff ? "off" : "on"}</h3>` +
       `<div class="${v.ok ? "good" : "bad"}">${esc(v.text)}</div>` +
       "<table><tr><th>Gateway</th><th>Window</th><th>Pings</th><th>Lost</th><th>Median ms</th><th>99 % under ms</th><th>Longest ms</th>" +
       "<th>Radio median ms</th><th>Stream lost</th><th>Longest silence ms</th><th>Board's longest pause ms</th></tr>" +
@@ -336,6 +361,7 @@ $("exitBtn").onclick = async () => {
   disconnect();
 };
 $("startBtn").onclick = start;
+$("compareBtn").onclick = compare;
 $("stopBtn").onclick = () => finish("stopped by hand");
 $("copyBtn").onclick = async () => {
   const text = `Gateway test report, ${new Date().toISOString().slice(0, 16)}, ${navigator.userAgent.match(/Chrome\/\d+/)?.[0] || "?"}, ${navigator.platform}\n\n` +
