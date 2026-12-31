@@ -1,7 +1,7 @@
 # LEGO Blockly gateways V3 (Interface A and B over ESP-NOW): plan
 
 Status: design discussed with the owner on 2026-12-30. Phase 0 (measuring tools, C++ and MicroPython) built the same day,
-the C++ version measured on real boards (section 10, phase 0), the MicroPython version only as a member (first run). "Owner" marks a decision; the rest is a proposal.
+the C++ version measured on real boards (section 10, phase 0), the MicroPython version on an ESP32 as a member and as a USB master. "Owner" marks a decision; the rest is a proposal.
 
 Goal: several Interface A and Interface B gateways (ESP32) controlled through **one** USB or BLE connection. The gateway
 connected to the PC passes the data to the others by ESP-NOW.
@@ -315,9 +315,23 @@ from an input to GND = sensor, an LED with its resistor on an output = lamp).
    So the gateway sketch gets: one packet at a time, 6 Mbit/s, and Bluetooth off in every gateway that does not need it
    (a member, or a master by USB; on again when it has no master). USB is the recommended link for a group.
    First run with a MicroPython member (2026-12-30, C++ USB master, 6 Mbit/s, Bluetooth off, 0 lost): MicroPython median
-   16 ms, 99 % 44 ms; the C++ members 9 ms, but 99 % 36 to 47 ms instead of 19 to 23 ms (cause not known yet: to compare
-   with the MicroPython board switched off). MicroPython lost up to 10 ms at each wait (one system tick, not ended by a
-   radio packet): the loop does not wait any more, to be measured again. Its USB port (ESP32) needs the 80 MHz clock.
+   16 ms, 99 % 44 ms; the C++ members 9 ms, but 99 % 36 to 47 ms instead of 19 to 23 ms (not caused by
+   the MicroPython board, see the next runs). MicroPython lost up to 10 ms at each wait (one system tick, not ended by a
+   radio packet): the loop does not wait any more. Its USB port (ESP32) needs the 80 MHz clock.
+
+   Next three runs (same evening, same settings, 0 lost), median / 99 % in ms:
+
+   | Master by USB | C++ members | MicroPython member |
+   |---|---|---|
+   | C++, without MicroPython board | 8 / 40 to 51 | - |
+   | C++, 1 minute later | 9 / 14 to 16 | 12 / 21 |
+   | MicroPython | 27 to 35 / 53 to 63 | - |
+
+   - MicroPython as a member: within the target. As a USB master: works, but too slow (even the median is over 25 ms).
+   - Proposal (owner to confirm): C++ for the bridge and the normal gateways, MicroPython for the autonomous ones (section 9).
+   - The slowest 1 % of the C++ boards changes from one minute to the next (14 to 51 ms) with the same boards. Probably other
+     2.4 GHz traffic (not proven). To test: other Wi-Fi channels than 1.
+   - Not measured: MicroPython as BLE master, MicroPython on the S3.
 1. **One Interface A gateway by USB:** protocol, drivers, existing A blocks, STOP, loss, reconnect.
 2. **ESP-NOW:** several gateways, Add / Release / Rename / Identify, group rows.
 3. **BLE link.**

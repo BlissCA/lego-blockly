@@ -48,6 +48,7 @@ class Hardware:
         self.scan = bytes((len(self.name) + 1, 9)) + self.name.encode()
         self.conn = None
         self.mtu = 23
+        self.mtu_asked = False
         self.ble_in = False
         self.ble_closed = False
         self.ble_out = bytearray()
@@ -124,12 +125,14 @@ class Hardware:
         return self.radio_error, self.ble_interval if self.conn is not None else 0, 1 if self.ble else 2, self.rate
 
     def _ble_event(self, event, data):
+        # The MTU (21) and the connection parameters (27) may come before "connected": reset them at the end of a connection
         if event == 1:  # connected
             self.conn = data[0]
-            self.mtu = 23
-            self.ble_interval = 0
         elif event == 2:  # disconnected
             self.conn = None
+            self.mtu = 23
+            self.mtu_asked = False
+            self.ble_interval = 0
             self.ble_closed = True
             self.advertising = False
         elif event == 3:  # written
@@ -158,6 +161,14 @@ class Hardware:
             sys.stdout.buffer.write(self.encode(frame))
             return True
         if self.conn is None or len(self.ble_out) + len(frame) > 1024:
+            return False
+        if len(frame) > self.mtu - 3:  # too long for this link: counted as dropped
+            if not self.mtu_asked:  # the app side did not ask for longer packets: do it from here
+                self.mtu_asked = True
+                try:
+                    self.ble.gattc_exchange_mtu(self.conn)
+                except OSError:
+                    pass
             return False
         self.ble_out += frame
         return True
